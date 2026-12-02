@@ -12,12 +12,16 @@ export async function extract(req: Request, res: Response): Promise<void> {
         }
         if (!(OCR_ALLOWED_MIME_TYPES as readonly string[]).includes(req.file.mimetype)) {
             throw new UnsupportedFileTypeError(
-                "OCR only supports image files (JPEG/PNG/WebP) for now — PDFs aren't read.",
+                "OCR only supports JPEG, PNG, WebP and PDF files.",
             );
         }
 
         const { documentType } = extractRequestSchema.parse(req.body);
-        const { extractedValue } = await extractDocumentData(req.file.buffer, documentType);
+        const { extractedValue } = await extractDocumentData(
+            req.file.buffer,
+            documentType,
+            req.file.mimetype,
+        );
 
         res.status(200).json({ success: true, data: { extractedValue } });
     } catch (error) {
