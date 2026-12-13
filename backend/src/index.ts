@@ -9,7 +9,7 @@ import { apiRateLimiter } from "./middleware/rateLimit";
 import { notFound } from "./middleware/notFound";
 import { errorHandler } from "./middleware/errorHandler";
 import { logger } from "./utils/logger";
-import { verifyDbConnection, closeDb } from "./db";
+import { verifyDbConnection, closeDb, isDbResponsive } from "./db";
 
 import { authRouter, userRouter } from "./modules/auth";
 import { devResetPasswordRouter } from "./dev/resetPasswordPage";
@@ -87,6 +87,14 @@ function createApp(): Application {
             uptime: process.uptime(),
             timestamp: new Date().toISOString(),
         });
+    });
+
+    // Readiness/liveness probe that DOES touch the database: point the
+    // platform's health check here so a wedged DB pool gets the container
+    // restarted automatically instead of hanging every login.
+    app.get("/health/db", async (_req, res) => {
+        const ok = await isDbResponsive();
+        res.status(ok ? 200 : 503).json({ db: ok ? "ok" : "unresponsive" });
     });
 
     // Feature routes.
