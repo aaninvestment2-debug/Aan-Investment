@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, PropsWithChildren, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import { useState, type InputHTMLAttributes, type PropsWithChildren, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { InfoTooltip } from "./Tooltip";
 
 function Label({ children, required, tooltip }: PropsWithChildren<{ required?: boolean; tooltip?: string }>) {
@@ -20,12 +20,30 @@ export function TextField({
   tooltip,
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & { label: string; required?: boolean; tooltip?: string }) {
+  const [revealed, setRevealed] = useState(false);
+  const isPassword = props.type === "password";
+
   return (
     <div>
       <Label required={required} tooltip={tooltip}>
         {label}
       </Label>
-      <input className={inputClasses} required={required} {...props} />
+      {isPassword ? (
+        <div className="relative">
+          <input className={`${inputClasses} pr-14`} required={required} {...props} type={revealed ? "text" : "password"} />
+          <button
+            type="button"
+            onClick={() => setRevealed((r) => !r)}
+            aria-label={revealed ? "Hide password" : "Show password"}
+            aria-pressed={revealed}
+            className="absolute inset-y-0 right-0 px-2.5 text-xs font-medium text-slate-500 hover:text-slate-800 focus:outline-none focus-visible:underline"
+          >
+            {revealed ? "Hide" : "Show"}
+          </button>
+        </div>
+      ) : (
+        <input className={inputClasses} required={required} {...props} />
+      )}
     </div>
   );
 }
