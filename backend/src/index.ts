@@ -142,6 +142,7 @@ async function bootstrap(): Promise<void> {
     logger.info("Database connection verified.");
 
     initNotificationScheduler();
+    startDbWatchdog();
 
     const app = createApp();
 
@@ -150,6 +151,34 @@ async function bootstrap(): Promise<void> {
             `Server listening on port ${config.server.port} [env: ${config.env}]`,
         );
     });
+}
+
+/**
+ * Self-heal for a wedged DB pool. After a Supabase stall the pool can keep
+ * dead sockets that never error, so every query (every login) hangs while the
+ * DB itself is fine. If `select 1` fails 3 checks in a row (~90s), exit: the
+ * platform restarts the container and the new process opens a fresh pool.
+ * ponytail: exit-and-restart, not in-place pool rebuild — `db` is a module-level const.
+ */
+const DB_WATCHDOG_INTERVAL_MS = 30_000;
+const DB_WATCHDOG_MAX_FAILURES = 3;
+
+function startDbWatchdog(): void {
+    let failures = 0;
+    setInterval(async () => {
+        if (shuttingDown) return;
+        if (await isDbResponsive()) {
+            if (failures > 0) logger.info("Database responsive again.");
+            failures = 0;
+            return;
+        }
+        failures++;
+        logger.warn(`Database unresponsive (${failures}/${DB_WATCHDOG_MAX_FAILURES}).`);
+        if (failures >= DB_WATCHDOG_MAX_FAILURES) {
+            logger.error("Database unresponsive too long — exiting so the platform restarts the container.");
+            process.exit(1);
+        }
+    }, DB_WATCHDOG_INTERVAL_MS).unref();
 }
 
 /**
