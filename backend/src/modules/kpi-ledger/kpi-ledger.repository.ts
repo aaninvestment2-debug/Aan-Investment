@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gte, isNull, lt, lte, ne, or, sql, type SQL } from 
 import { db, kpiLedgerRows, ledgerEntries, ledgerImports, loans, users } from "../../db";
 import { NotFoundError } from "../../common/errors";
 import { getNextVchNo, type LedgerDbOrTx as DbOrTx } from "../ledger/ledger.repository";
+import { findPrimaryBorrowerId } from "../loan-borrower/loan-borrower.repository";
 import type { AnalyzedRow, SheetAnalysis } from "./sheet";
 import type { ImportSheetInput, KpiLedgerRow, LedgerImportSummary } from "./kpi-ledger.types";
 
@@ -152,6 +153,13 @@ export async function findDuplicateImports(
  * is no window in which an imported row exists unlocked, and no second pass
  * that could be interrupted and leave one that way. Returns the import's id
  * and how many entries it locked.
+ *
+ * Imported rows are attributed to the loan's PRIMARY borrower. A client's
+ * historical sheet is one running account — it states balances for the loan as
+ * the client kept it, with no borrower-wise split in it to read — so putting
+ * it anywhere else would be inventing an attribution the source does not make.
+ * The primary borrower is who the loan was in the name of for that history,
+ * which is exactly what `loans.borrower_id` already recorded.
  */
 export async function insertImport(input: {
   loanId: string;
@@ -164,6 +172,11 @@ export async function insertImport(input: {
   const { loanId, sheet, analysis } = input;
 
   return db.transaction(async (tx) => {
+    const borrowerId = await findPrimaryBorrowerId(loanId, tx);
+    if (!borrowerId) {
+      throw new NotFoundError(`Loan ${loanId} has no primary borrower, so an import cannot be attributed.`);
+    }
+
     const [created] = await tx
       .insert(ledgerImports)
       .values({
@@ -216,6 +229,7 @@ export async function insertImport(input: {
       const isJournal = r.kind === "JOURNAL_INTEREST" || r.kind === "JOURNAL_TDS";
       await tx.insert(ledgerEntries).values({
         loanId,
+        borrowerId,
         entryDate: r.entryDate!,
         narration: r.narration,
         vchType: r.kind,

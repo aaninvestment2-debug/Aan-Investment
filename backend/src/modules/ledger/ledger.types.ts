@@ -7,6 +7,12 @@ export type LedgerVchType = "PAYMENT" | "RECEIPT" | "JOURNAL_INTEREST" | "JOURNA
 
 export interface CreateLedgerEntryInput {
   loanId: string;
+  /**
+   * Whose entry it is. A receipt belongs to the borrower who actually paid,
+   * so the caller names them. Omitted on a loan with one borrower, which has
+   * only one possible answer; required on a joint loan, which will not guess.
+   */
+  borrowerId?: string;
   entryDate: string;
   vchType: "PAYMENT" | "RECEIPT";
   amount: number;
@@ -112,6 +118,8 @@ export interface DpdYearRow {
 
 export interface DpdGrid {
   loanId: string;
+  /** Whose grid this is, or null for the loan as a whole. */
+  borrowerId?: string | null;
   /** One row per year from the loan's first ledger entry to its maturity. Empty when the ledger is. */
   years: DpdYearRow[];
   /** Live figure as of today. Null when the ledger has no entries yet. */

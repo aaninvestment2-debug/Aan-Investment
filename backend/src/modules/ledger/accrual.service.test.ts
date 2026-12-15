@@ -24,7 +24,7 @@ vi.mock("../../db", async () => {
   return mockDbModule();
 });
 
-import { interestConfigs, ledgerEntries, loans } from "../../db/schema";
+import { interestConfigs, ledgerEntries, loanBorrowers, loans } from "../../db/schema";
 import { seedLoan } from "../../test/seed";
 import { migrateTestDb, testDb } from "../../test/testDb";
 import { getPortfolioSummary } from "../dashboard/dashboard.service";
@@ -290,6 +290,16 @@ describe("two loans of the same borrower", () => {
       })
       .returning({ id: loans.id });
     second = other!.id;
+
+    // Its roster: one borrower, PRIMARY, 100% — what every loan has, and what
+    // makes a ledger entry on it attributable.
+    await testDb.insert(loanBorrowers).values({
+      loanId: second,
+      borrowerId: seeded.borrowerId,
+      role: "PRIMARY",
+      sharePercent: "100",
+      status: "ACTIVE",
+    });
 
     await testDb.insert(interestConfigs).values({
       loanId: second,

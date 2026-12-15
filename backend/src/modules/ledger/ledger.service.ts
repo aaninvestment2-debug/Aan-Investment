@@ -6,6 +6,8 @@ import { getDailyRateFraction } from "../interest/dailyRate";
 import { calculateRunningBalanceInterest } from "../interest/runningBalance";
 import { getInterestConfigEffectiveOn } from "../interest/interest.repository";
 import type { InterestBasis } from "../interest/interest.types";
+import * as loanBorrowerRepository from "../loan-borrower/loan-borrower.repository";
+import { splitByShares, splitTiesOut, type ShareHolder } from "../loan-borrower/shareSplit";
 import {
   deleteManualEntry,
   getEntriesForLoan,
@@ -22,6 +24,8 @@ import {
   updateManualEntry,
   getHistoryCutoff,
   getLoanStatus,
+  insertTransaction,
+  getTransactionsForLoan,
   type LedgerEntryRow,
 } from "./ledger.repository";
 import {
@@ -100,9 +104,10 @@ function toBalanceEvents(rows: LedgerEntryRow[]): LedgerBalanceEvent[] {
 export async function assembleMonthBalanceEvents(
   loanId: string,
   monthEnd: string,
-  excludeAccrualMonth?: string
+  excludeAccrualMonth?: string,
+  borrowerId?: string
 ): Promise<LedgerBalanceEvent[]> {
-  const rows = await getEntriesUpTo(loanId, monthEnd);
+  const rows = await getEntriesUpTo(loanId, monthEnd, borrowerId);
   const filtered = excludeAccrualMonth ? rows.filter((r) => r.accrualMonth !== excludeAccrualMonth) : rows;
   return toBalanceEvents(filtered);
 }
@@ -152,9 +157,10 @@ async function computeMonthInterestAndTds(
   monthStart: Date,
   monthEnd: Date,
   config: MonthAccrualConfig,
-  excludeAccrualMonth?: string
+  excludeAccrualMonth: string | undefined,
+  borrowerId: string
 ): Promise<{ interestAmount: number; tdsAmount: number }> {
-  const events = await assembleMonthBalanceEvents(loanId, toIsoDate(monthEnd), excludeAccrualMonth);
+  const events = await assembleMonthBalanceEvents(loanId, toIsoDate(monthEnd), excludeAccrualMonth, borrowerId);
   const dailyRate = getDailyRateFraction(config.interestBasis, config.interestRatePercent);
 
   const interestAmount = round2(
@@ -178,13 +184,21 @@ async function computeMonthInterestAndTds(
  * keeps what it was calculated under no matter what the loan's configuration
  * becomes later.
  */
-export async function generateMonthEndJournalPair(loanId: string, monthStart: Date) {
+export async function generateMonthEndJournalPair(loanId: string, monthStart: Date, borrowerId: string) {
   const monthEnd = lastDayOfMonth(monthStart);
   const config = await resolveAccrualConfig(loanId, monthEnd);
-  const { interestAmount, tdsAmount } = await computeMonthInterestAndTds(loanId, monthStart, monthEnd, config);
+  const { interestAmount, tdsAmount } = await computeMonthInterestAndTds(
+    loanId,
+    monthStart,
+    monthEnd,
+    config,
+    undefined,
+    borrowerId
+  );
 
   return insertJournalPair({
     loanId,
+    borrowerId,
     entryDate: toIsoDate(monthEnd),
     accrualMonth: toIsoDate(new Date(monthStart.getFullYear(), monthStart.getMonth(), 1)),
     interestAmount,
@@ -214,23 +228,32 @@ export async function generateMonthEndJournalPair(loanId: string, monthStart: Da
  */
 export async function syncMissingMonthEndJournals(loanId: string): Promise<void> {
   try {
-    const earliest = await getEarliestEntryDate(loanId);
-    if (!earliest) return;
     if ((await getLoanStatus(loanId)) === "CLOSED") return;
 
-    const existingMonths = new Set(await getExistingAccrualMonths(loanId));
+    /* Interest accrues per borrower, on each borrower's own balance. ACTIVE
+       associations only: a deactivated borrower keeps every entry they have
+       and accrues nothing further, which is what deactivation is for. */
+    const holders = await loanBorrowerRepository.findActiveShareHolders(loanId);
     const { lastInterestMonth } = await getHistoryCutoff(loanId);
-
     const today = new Date();
-    let cursor = parseIsoDate(firstSystemAccrualMonth(`${earliest.slice(0, 7)}-01`, lastInterestMonth));
     const lastElapsedMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
 
-    while (cursor.getTime() <= lastElapsedMonthStart.getTime()) {
-      const monthKey = toIsoDate(cursor);
-      if (!existingMonths.has(monthKey)) {
-        await generateMonthEndJournalPair(loanId, cursor);
+    for (const holder of holders) {
+      /* Each borrower's own first entry, so one who joined the loan later
+         does not accrue over months in which they had no balance. */
+      const earliest = await getEarliestEntryDate(loanId, holder.borrowerId);
+      if (!earliest) continue;
+
+      const existingMonths = new Set(await getExistingAccrualMonths(loanId, holder.borrowerId));
+      let cursor = parseIsoDate(firstSystemAccrualMonth(`${earliest.slice(0, 7)}-01`, lastInterestMonth));
+
+      while (cursor.getTime() <= lastElapsedMonthStart.getTime()) {
+        const monthKey = toIsoDate(cursor);
+        if (!existingMonths.has(monthKey)) {
+          await generateMonthEndJournalPair(loanId, cursor, holder.borrowerId);
+        }
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
       }
-      cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
     }
   } catch {
     // Missing prerequisites (no entries yet, etc.) — nothing to do.
@@ -266,9 +289,13 @@ function configOfPostedEntry(interestEntry: LedgerEntryRow, tdsRatePercent: numb
  * inclusivity all read back off the row — never at the loan's current one.
  * A configuration change alone therefore never reaches a posted month.
  */
-export async function recomputeMonthsFrom(loanId: string, fromDate: Date): Promise<void> {
+export async function recomputeMonthsFrom(
+  loanId: string,
+  fromDate: Date,
+  borrowerId?: string
+): Promise<void> {
   const fromMonthKey = toIsoDate(new Date(fromDate.getFullYear(), fromDate.getMonth(), 1));
-  const interestEntries = await getJournalInterestEntriesFromMonth(loanId, fromMonthKey);
+  const interestEntries = await getJournalInterestEntriesFromMonth(loanId, fromMonthKey, borrowerId);
 
   for (const interestEntry of interestEntries) {
     const accrualMonth = interestEntry.accrualMonth as string;
@@ -279,12 +306,17 @@ export async function recomputeMonthsFrom(loanId: string, fromDate: Date): Promi
     const tdsRate = Number(tdsEntry?.ratePercent ?? 10);
     const config = configOfPostedEntry(interestEntry, tdsRate);
 
+    /* Each pair is recomputed on ITS OWN borrower's balance, read off the row
+       rather than from the argument — so a sweep with no borrower given
+       recomputes every borrower's months correctly rather than mixing their
+       balances together. */
     const { interestAmount, tdsAmount } = await computeMonthInterestAndTds(
       loanId,
       monthStart,
       monthEnd,
       config,
-      accrualMonth
+      accrualMonth,
+      interestEntry.borrowerId
     );
 
     await updateEntryAmountAndRate(interestEntry.id, {
@@ -313,20 +345,187 @@ async function assertDateAfterImportedHistory(loanId: string, entryDate: string)
   }
 }
 
+/**
+ * The borrower an entry is posted against, checked against the loan's roster.
+ *
+ * A receipt belongs to whoever actually paid, so the borrower is the caller's
+ * to name; what is not theirs to name is somebody who is not on this loan. An
+ * entry attributed to a borrower outside the roster would be money on the loan
+ * belonging to nobody on it, which no later read could make sense of.
+ *
+ * When no borrower is named, a single-borrower loan answers for itself: there
+ * is exactly one candidate, and requiring the caller to repeat it would break
+ * every existing caller for no gain. A joint loan refuses to guess.
+ */
+async function resolveEntryBorrower(loanId: string, borrowerId?: string): Promise<string> {
+  const holders = await loanBorrowerRepository.findActiveShareHolders(loanId);
+
+  if (holders.length === 0) {
+    throw new BadRequestError(
+      `Loan ${loanId} has no active borrowers, so no entry can be attributed on it.`,
+      { field: "borrowerId" },
+    );
+  }
+
+  if (!borrowerId) {
+    if (holders.length > 1) {
+      throw new BadRequestError(
+        "This loan has more than one borrower, so an entry must say which of them it is for.",
+        { field: "borrowerId" },
+      );
+    }
+    return holders[0]!.borrowerId;
+  }
+
+  if (!holders.some((h) => h.borrowerId === borrowerId)) {
+    throw new BadRequestError(
+      "That borrower is not an active borrower on this loan, so an entry cannot be posted against them.",
+      { field: "borrowerId" },
+    );
+  }
+
+  return borrowerId;
+}
+
 export async function recordPaymentOrReceipt(input: CreateLedgerEntryInput): Promise<LedgerEntryRow> {
   await assertDateAfterImportedHistory(input.loanId, input.entryDate);
+  const borrowerId = await resolveEntryBorrower(input.loanId, input.borrowerId);
 
   const created = await insertPaymentOrReceipt({
     loanId: input.loanId,
+    borrowerId,
     entryDate: input.entryDate,
     vchType: input.vchType,
     amount: input.amount,
     narration: input.narration,
   });
 
-  await recomputeMonthsFrom(input.loanId, parseIsoDate(input.entryDate));
+  // Only this borrower's months move: nobody else's balance changed.
+  await recomputeMonthsFrom(input.loanId, parseIsoDate(input.entryDate), borrowerId);
 
   return created;
+}
+
+/* ============================================================
+   A LOAN-LEVEL EVENT, SPLIT ACROSS ITS BORROWERS
+
+   One disbursement of a crore on a loan held 50/30/20 is ONE
+   event and THREE entries. The split is by the roster's shares
+   unless the caller gives its own, and it is held to the only
+   rule that matters: the parts add up to the whole, to the
+   paisa (shareSplit.ts), checked again here before anything is
+   written.
+
+   The transaction row and its entries commit together, so a
+   half-posted split cannot exist — and because the entries ARE
+   the loan's rows, the consolidated ledger shows the event once,
+   as its parts, with nothing double-counted and nothing stored
+   twice.
+============================================================ */
+
+export interface LoanTransactionSplitInput {
+  borrowerId: string;
+  amount: number;
+}
+
+export interface RecordLoanTransactionInput {
+  loanId: string;
+  txnDate: string;
+  txnType: "PAYMENT" | "RECEIPT";
+  totalAmount: number;
+  narration?: string;
+  /** Given: the split to use verbatim. Omitted: the roster's own shares. */
+  splits?: LoanTransactionSplitInput[];
+  createdBy?: string | null;
+}
+
+export interface RecordLoanTransactionResult {
+  transactionId: string;
+  totalAmount: number;
+  entries: LedgerEntryRow[];
+}
+
+export async function recordLoanTransaction(
+  input: RecordLoanTransactionInput,
+): Promise<RecordLoanTransactionResult> {
+  await assertDateAfterImportedHistory(input.loanId, input.txnDate);
+
+  const holders: ShareHolder[] = await loanBorrowerRepository.findActiveShareHolders(input.loanId);
+  if (holders.length === 0) {
+    throw new BadRequestError(
+      `Loan ${input.loanId} has no active borrowers, so nothing can be split across them.`,
+      { field: "loanId" },
+    );
+  }
+
+  let splits: LoanTransactionSplitInput[];
+  if (input.splits && input.splits.length > 0) {
+    for (const split of input.splits) {
+      if (!holders.some((h) => h.borrowerId === split.borrowerId)) {
+        throw new BadRequestError(
+          "A split names a borrower who is not an active borrower on this loan.",
+          { field: "splits" },
+        );
+      }
+    }
+    splits = input.splits;
+  } else {
+    splits = splitByShares(input.totalAmount, holders);
+  }
+
+  /* The invariant, checked before a single row is written. A split that does
+     not tie out is a defect in the caller, not something to be absorbed by
+     rounding one of the parts. */
+  if (!splitTiesOut(input.totalAmount, splits)) {
+    const partsTotal = splits.reduce((sum, s) => sum + s.amount, 0);
+    throw new BadRequestError(
+      `The split comes to ${partsTotal.toFixed(2)} but the transaction is for ${input.totalAmount.toFixed(2)}; they must be equal to the paisa.`,
+      { field: "splits" },
+    );
+  }
+
+  const posted = splits.filter((s) => s.amount > 0);
+
+  const result = await inLedgerTransaction(async (tx) => {
+    const txn = await insertTransaction(
+      {
+        loanId: input.loanId,
+        txnDate: input.txnDate,
+        txnType: input.txnType,
+        totalAmount: input.totalAmount,
+        narration: input.narration ?? null,
+        createdBy: input.createdBy ?? null,
+      },
+      tx,
+    );
+
+    const entries: LedgerEntryRow[] = [];
+    for (const split of posted) {
+      entries.push(
+        await insertPaymentOrReceipt(
+          {
+            loanId: input.loanId,
+            borrowerId: split.borrowerId,
+            entryDate: input.txnDate,
+            vchType: input.txnType,
+            amount: split.amount,
+            narration: input.narration,
+            transactionId: txn.id,
+          },
+          tx,
+        ),
+      );
+    }
+
+    return { transactionId: txn.id, totalAmount: Number(txn.totalAmount), entries };
+  });
+
+  /* Every borrower the split touched accrues afresh from that date. */
+  for (const split of posted) {
+    await recomputeMonthsFrom(input.loanId, parseIsoDate(input.txnDate), split.borrowerId);
+  }
+
+  return result;
 }
 
 /* ============================================================
@@ -519,6 +718,53 @@ export async function requestRecordPaymentOrReceipt(
   return { entry: null, pendingChangeRequest };
 }
 
+export interface RequestRecordLoanTransactionResult {
+  transaction: RecordLoanTransactionResult | null;
+  pendingChangeRequest: Awaited<ReturnType<typeof submitChangeRequest>> | null;
+}
+
+/**
+ * The gated entry point for a split money event. A disbursement IS money
+ * moving, so it is held whole for an employee exactly as a single Payment or
+ * Receipt entry is — there is nothing in it to apply partly.
+ */
+export async function requestRecordLoanTransaction(
+  input: RecordLoanTransactionInput,
+  actor: RequestActor,
+): Promise<RequestRecordLoanTransactionResult> {
+  if (actor.isAdmin) {
+    const transaction = await recordLoanTransaction({ ...input, createdBy: actor.userId });
+    await recordAudit({
+      actor: { userId: actor.userId, ipAddress: actor.ipAddress, userAgent: actor.userAgent },
+      action: "CREATE",
+      entityType: AUDIT_ENTITY.LEDGER_TRANSACTION,
+      entityId: transaction.transactionId,
+      newValues: {
+        ...input,
+        entries: transaction.entries.map((e) => ({
+          borrowerId: e.borrowerId,
+          vchNo: e.vchNo,
+          debit: e.debit,
+          credit: e.credit,
+        })),
+      },
+    });
+    await syncLoanStatusWithLedger(input.loanId);
+    return { transaction, pendingChangeRequest: null };
+  }
+
+  const pendingChangeRequest = await submitChangeRequest({
+    entityType: CHANGE_REQUEST_ENTITY.LEDGER_ENTRY,
+    entityId: null,
+    action: "CREATE",
+    payload: { kind: "TRANSACTION", ...input },
+    loanId: input.loanId,
+    requestedBy: actor.userId,
+  });
+
+  return { transaction: null, pendingChangeRequest };
+}
+
 export interface RequestUpdateLedgerEntryResult {
   entry: LedgerEntryRow | null;
   pendingChangeRequest: Awaited<ReturnType<typeof submitChangeRequest>> | null;
@@ -580,6 +826,19 @@ export async function requestDeleteLedgerEntry(
 // admin's own direct edit would — registered once, at module load, so the
 // generic change-request module never has to import this one.
 registerApplier(CHANGE_REQUEST_ENTITY.LEDGER_ENTRY, "CREATE", async (payload) => {
+  /* Two shapes are filed under LEDGER_ENTRY:CREATE — one entry against one
+     borrower, and a loan-level event split across several. The split carries
+     a `kind` so approving one applies the same way it would have been posted,
+     rather than collapsing into a single entry attributed to nobody in
+     particular. */
+  const candidate = payload as { kind?: string };
+  if (candidate.kind === "TRANSACTION") {
+    const { kind: _kind, ...input } = payload as RecordLoanTransactionInput & { kind: string };
+    const transaction = await recordLoanTransaction(input);
+    await syncLoanStatusWithLedger(input.loanId);
+    return transaction;
+  }
+
   const input = payload as CreateLedgerEntryInput;
   const entry = await recordPaymentOrReceipt(input);
   await syncLoanStatusWithLedger(input.loanId);
@@ -636,10 +895,10 @@ export async function getSettings(loanId: string) {
  * the browser: the Edit button a user sees and the answer the edit route
  * gives both come from entryRules.ts, so they cannot disagree.
  */
-export async function getLoanLedger(loanId: string) {
+export async function getLoanLedger(loanId: string, borrowerId?: string) {
   await syncMissingMonthEndJournals(loanId);
 
-  const rows = await getEntriesForLoan(loanId);
+  const rows = await getEntriesForLoan(loanId, borrowerId);
   const allocation = allocateLedger(rows);
 
   // Entries dated after today are scheduled: they sort after every posted
@@ -661,5 +920,121 @@ export async function getLoanLedger(loanId: string) {
 
   const settings = await getSettings(loanId);
 
-  return { entries, settings };
+  /* Who the loan is held by, so the Ledger tab can offer the borrower
+     selector without a second round trip, and `scope` so it knows which view
+     it is looking at. */
+  const borrowers = await loanBorrowerRepository.findByLoan(loanId);
+
+  return {
+    entries,
+    settings,
+    borrowers,
+    scope: borrowerId ?? null,
+    transactions: await getTransactionsForLoan(loanId),
+  };
+}
+
+/* ============================================================
+   WHAT EACH BORROWER OWES, MONTH BY MONTH
+
+   The brief's "borrower-wise repayment schedule". There is no
+   separate schedule table on this branch — the Repayment Schedule
+   Engine was removed when the ledger became the single record —
+   and inventing one would be a second source of truth for money
+   that the ledger already states. The obligation a borrower has
+   in a month IS the month-end Interest journal posted on their
+   balance, net of its TDS, and `allocateLedger` already works out
+   how receipts were appropriated against those months.
+
+   So the schedule is read, not stored: the same appropriation
+   walk the Ledger page and the DPD grid use, per borrower, laid
+   out as installments. Nothing is duplicated and nothing can
+   drift, because there is nothing kept.
+============================================================ */
+
+export interface BorrowerInstallment {
+  /** First of the accrual month, YYYY-MM-DD. */
+  month: string;
+  /** The day the month's Interest journal posted — when it fell due. */
+  dueDate: string;
+  grossInterest: number;
+  tds: number;
+  /** What the borrower actually has to remit for the month: interest net of TDS. */
+  amountDue: number;
+  amountPaid: number;
+  amountRemaining: number;
+  status: "PAID" | "PART_PAID" | "UNPAID";
+  /** True once the due date has passed with something still unpaid. */
+  isOverdue: boolean;
+}
+
+export interface BorrowerSchedule {
+  borrowerId: string;
+  installments: BorrowerInstallment[];
+  totalDue: number;
+  totalPaid: number;
+  totalRemaining: number;
+}
+
+/** A tolerance below which a remainder is rounding, not money owed. */
+const SETTLED_PAISA = 0.005;
+
+function toSchedule(borrowerId: string, rows: LedgerEntryRow[], asOf: string): BorrowerSchedule {
+  const { obligations } = allocateLedger(rows.filter((e) => e.entryDate <= asOf));
+
+  const installments = obligations
+    .filter((o) => o.netAmount > 0)
+    .map((o) => ({
+      month: o.month,
+      dueDate: o.dueDate,
+      grossInterest: o.grossAmount,
+      tds: o.tdsAmount,
+      amountDue: o.netAmount,
+      amountPaid: o.paidAmount,
+      amountRemaining: o.remaining,
+      status:
+        o.remaining <= SETTLED_PAISA
+          ? ("PAID" as const)
+          : o.paidAmount > 0
+            ? ("PART_PAID" as const)
+            : ("UNPAID" as const),
+      isOverdue: o.remaining > SETTLED_PAISA && o.dueDate < asOf,
+    }));
+
+  return {
+    borrowerId,
+    installments,
+    totalDue: round2(installments.reduce((sum, i) => sum + i.amountDue, 0)),
+    totalPaid: round2(installments.reduce((sum, i) => sum + i.amountPaid, 0)),
+    totalRemaining: round2(installments.reduce((sum, i) => sum + i.amountRemaining, 0)),
+  };
+}
+
+/**
+ * One schedule per borrower on the loan, plus the consolidated one — the
+ * combined obligation, read off the same rows unpartitioned.
+ *
+ * A borrower is never shown as having paid because somebody else did: each
+ * schedule is built from that borrower's own entries, and a receipt sits in
+ * exactly one of them.
+ */
+export async function getLoanSchedules(loanId: string): Promise<{
+  asOf: string;
+  consolidated: BorrowerSchedule;
+  borrowers: BorrowerSchedule[];
+}> {
+  await syncMissingMonthEndJournals(loanId);
+
+  const asOf = toIsoDate(new Date());
+  const all = await getEntriesForLoan(loanId);
+  const borrowerIds = await loanBorrowerRepository.findAllBorrowerIds(loanId);
+
+  const byBorrower = new Map<string, LedgerEntryRow[]>(borrowerIds.map((id) => [id, []]));
+  for (const row of all) byBorrower.get(row.borrowerId)?.push(row);
+
+  return {
+    asOf,
+    consolidated: toSchedule("CONSOLIDATED", all, asOf),
+    borrowers: borrowerIds.map((id) => toSchedule(id, byBorrower.get(id) ?? [], asOf)),
+  };
 }

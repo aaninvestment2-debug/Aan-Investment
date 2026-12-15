@@ -40,8 +40,8 @@ function nextMonth(monthStart: Date): Date {
 }
 
 /**
- * The DPD History grid for one loan: one row per year of the loan's life,
- * one cell per month.
+ * The DPD History grid for one loan — or, given a borrower, for that borrower
+ * alone: one row per year of the loan's life, one cell per month.
  *
  * The grid runs from the month of the loan's first ledger entry to the month
  * it matures — or to the current month, if it has run past maturity. Months
@@ -50,16 +50,22 @@ function nextMonth(monthStart: Date): Date {
  * elapsed month is measured at its own month-end; the month in progress is
  * measured as at today and marked as such.
  */
-export async function getDpdGrid(loanId: string): Promise<DpdGrid> {
+export async function getDpdGrid(loanId: string, borrowerId?: string): Promise<DpdGrid> {
   // Idempotent. The Ledger read does this too, but the two are fetched
   // side by side, and a month with no Interest journal has no obligation.
   await syncMissingMonthEndJournals(loanId);
 
   const maturityDate = await getLoanMaturityDate(loanId);
-  const entries = await getEntriesForLoan(loanId);
+
+  // One borrower's grid is their own obligations against their own receipts;
+  // the loan's grid is every row unpartitioned, exactly as before. The
+  // measurement itself (dpd.ts) is the same walk either way — it is handed a
+  // narrower list, not a different rule — so a loan with one borrower reads
+  // identically whichever way it is asked for.
+  const entries = await getEntriesForLoan(loanId, borrowerId);
 
   if (entries.length === 0) {
-    return { loanId, years: [], current: null, worstDpd: 0 };
+    return { loanId, borrowerId: borrowerId ?? null, years: [], current: null, worstDpd: 0 };
   }
 
   const today = new Date();
@@ -93,6 +99,7 @@ export async function getDpdGrid(loanId: string): Promise<DpdGrid> {
 
   return {
     loanId,
+    borrowerId: borrowerId ?? null,
     years,
     current: {
       dpd: current.dpdDays,

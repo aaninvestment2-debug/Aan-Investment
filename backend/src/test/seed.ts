@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 import {
     borrowers,
     interestConfigs,
+    loanBorrowers,
     loans,
     permissions,
     rolePermissions,
@@ -83,6 +84,17 @@ export async function seedLoan(
             createdBy: user!.id,
         })
         .returning({ id: loans.id });
+
+    // The roster every loan has: one borrower, PRIMARY, the whole 100%. The
+    // same shape migration 0006 gives every loan that predates joint
+    // borrowers, so a ledger test posts against an individual loan.
+    await testDb.insert(loanBorrowers).values({
+        loanId: loan!.id,
+        borrowerId: borrower!.id,
+        role: "PRIMARY",
+        sharePercent: "100",
+        status: "ACTIVE",
+    });
 
     await testDb.insert(interestConfigs).values({
         loanId: loan!.id,

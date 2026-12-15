@@ -16,6 +16,7 @@ import { sql } from "drizzle-orm";
 
 import { interestBasisEnum, ledgerEntrySourceEnum, ledgerVchTypeEnum, money, timestamps } from "./shared";
 import { loans } from "./loan";
+import { borrowers } from "./borrower";
 import { users } from "./auth";
 
 /* ============================================================
@@ -75,6 +76,70 @@ export const ledgerImports = pgTable("ledger_imports", {
 }));
 
 /* ============================================================
+   LEDGER TRANSACTIONS
+
+   One row per real-world money event, above the entries it became.
+
+   A disbursement of ₹1 crore on a loan held 50/30/20 is ONE
+   transaction and THREE entries. Without this table that is
+   indistinguishable from three separate disbursements that happen
+   to share a date, and "do the parts add up to the whole?" has no
+   row to ask about. With it, the question is one join:
+
+       sum(entries.debit) over a transaction = total_amount
+
+   Only Payments and Receipts have one. A month-end Journal pair is
+   the ledger's own posting against a single borrower's balance, not
+   an event split across people, so it carries no transaction.
+
+   Nullable on the entry, and left null for every row that existed
+   before this table: those rows are already immutable (an imported
+   row is locked, a system journal is recalculated from its own
+   snapshot), so inventing envelopes for them would add a record of
+   an event nobody can point at.
+============================================================ */
+
+export const ledgerTransactions = pgTable("ledger_transactions", {
+
+    id: uuid("id")
+        .defaultRandom()
+        .primaryKey(),
+
+    loanId: uuid("loan_id")
+        .references(() => loans.id, {
+            onDelete: "cascade",
+        })
+        .notNull(),
+
+    txnDate: date("txn_date")
+        .notNull(),
+
+    /** PAYMENT (money lent) or RECEIPT (money collected). Journals never have a transaction. */
+    txnType: ledgerVchTypeEnum("txn_type")
+        .notNull(),
+
+    /** What the event was for in total — the sum its entries must come to, exactly. */
+    totalAmount: money("total_amount")
+        .notNull(),
+
+    narration: text("narration"),
+
+    createdBy: uuid("created_by")
+        .references(() => users.id),
+
+    ...timestamps,
+
+}, (table) => ({
+
+    ledgerTxnLoanIdx: index("ledger_txn_loan_idx")
+        .on(table.loanId),
+
+    ledgerTxnLoanDateIdx: index("ledger_txn_loan_date_idx")
+        .on(table.loanId, table.txnDate),
+
+}));
+
+/* ============================================================
    LEDGER ENTRIES
 
    One row per Payment, Receipt, or (auto-generated) Journal
@@ -97,6 +162,22 @@ export const ledgerImports = pgTable("ledger_imports", {
    `interestBasis` and `includeOpeningClosingDays`. Recomputes read
    those back off the row, so changing the loan's configuration
    never rewrites an already-posted month.
+
+   ── Whose entry it is ──
+
+   Every row belongs to exactly ONE borrower (`borrower_id`). That
+   is what makes a loan's individual and consolidated ledgers the
+   same rows read two ways:
+
+       borrower's ledger  = rows WHERE borrower_id = :borrower
+       consolidated ledger = the same rows, unpartitioned
+
+   so the parts sum to the whole because they ARE the whole. No
+   figure is computed twice by two methods and reconciled; nothing
+   is stored twice; nothing can be double-counted. On a loan with
+   one borrower, every row carries them and the two reads are the
+   same list — which is why migrating an existing loan cannot move
+   any of its figures.
 ============================================================ */
 
 export const ledgerEntries = pgTable("ledger_entries", {
@@ -110,6 +191,26 @@ export const ledgerEntries = pgTable("ledger_entries", {
             onDelete: "cascade",
         })
         .notNull(),
+
+    /**
+     * The one borrower this row is on. Always set — on a single-borrower
+     * loan it is that borrower, which is how every pre-existing row was
+     * backfilled without changing a figure.
+     */
+    borrowerId: uuid("borrower_id")
+        .references(() => borrowers.id)
+        .notNull(),
+
+    /**
+     * The money event this row is part of. A loan-level disbursement split
+     * across borrowers gives several rows one transaction, so the split can
+     * be checked against the total it came from. Null for Journal rows and
+     * for everything posted before transactions existed.
+     */
+    transactionId: uuid("transaction_id")
+        .references(() => ledgerTransactions.id, {
+            onDelete: "cascade",
+        }),
 
     entryDate: date("entry_date")
         .notNull(),
@@ -229,17 +330,31 @@ export const ledgerEntries = pgTable("ledger_entries", {
     ledgerLoanDateIdx: index("ledger_loan_date_idx")
         .on(table.loanId, table.entryDate),
 
+    /* One borrower's own ledger, in posted order — the read behind every
+       individual ledger, obligation list and borrower-wise DPD. */
+    ledgerLoanBorrowerDateIdx: index("ledger_loan_borrower_date_idx")
+        .on(table.loanId, table.borrowerId, table.entryDate, table.sequenceNo),
+
+    /* Voucher numbers stay ONE sequence per loan, not one per borrower, so
+       the consolidated ledger reads as a single coherent book. An individual
+       ledger therefore shows its own numbers with gaps where another
+       borrower's rows fall. */
     ledgerVchNoUniqueIdx: uniqueIndex("ledger_vch_no_idx")
         .on(table.loanId, table.vchNo),
 
-    /* The ledger posts each month's Interest/TDS pair once. Only its own
-       pairs are held to that: an imported sheet may carry two Interest
-       journals in a month (a part-month charge, then the rest). */
+    /* The ledger posts each month's Interest/TDS pair once PER BORROWER —
+       each accrues on their own balance, so a joint loan has one pair per
+       borrower per month and the borrower belongs in this key. Only the
+       ledger's own pairs are held to it: an imported sheet may carry two
+       Interest journals in a month (a part-month charge, then the rest). */
     ledgerAccrualMonthUniqueIdx: uniqueIndex("ledger_accrual_month_idx")
-        .on(table.loanId, table.accrualMonth, table.vchType)
+        .on(table.loanId, table.borrowerId, table.accrualMonth, table.vchType)
         .where(sql`${table.source} = 'SYSTEM'`),
 
     ledgerImportIdx: index("ledger_import_idx")
         .on(table.importId),
+
+    ledgerTransactionIdx: index("ledger_transaction_idx")
+        .on(table.transactionId),
 
 }));
