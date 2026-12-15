@@ -3,6 +3,7 @@ import { formatAccrualMonth, formatCurrency, formatDate } from "../../../lib/for
 import { EmptyState } from "../../../components/ui/States";
 import { InfoPopover } from "../../../components/ui/Tooltip";
 import type { LedgerEntry, ReceiptAllocation } from "../types";
+import type { LoanBorrower } from "../../loan-borrowers/types";
 import { BalanceBifurcationCell } from "./BalanceBifurcation";
 
 /** What may be done with the rows: omitted (the ledger renders read-only) or the handlers the Ledger tab passes. */
@@ -153,37 +154,68 @@ const HEADER_CELL = "whitespace-nowrap px-4 py-2.5 text-left text-xs font-semibo
  * until its date arrives, so it is listed below the posted ledger with its own
  * total rather than inside it — the last posted balance is always today's.
  */
-export function LedgerTable({ entries, actions }: { entries: LedgerEntry[]; actions?: RowActions }) {
+export function LedgerTable({
+  entries,
+  actions,
+  borrowers = [],
+  showBorrower = false,
+}: {
+  entries: LedgerEntry[];
+  actions?: RowActions;
+  /** The loan's roster, to name whose row each one is. */
+  borrowers?: LoanBorrower[];
+  /**
+   * Show a Borrower column. On for the consolidated view of a joint loan,
+   * where the point of the list is that every borrower's rows are in it; off
+   * for one borrower's own ledger, where every row is theirs by definition.
+   */
+  showBorrower?: boolean;
+}) {
   if (entries.length === 0) {
     return <EmptyState message="No records yet for this loan. Add one using the form above." />;
   }
 
   const posted = entries.filter((e) => !e.isScheduled);
   const scheduled = entries.filter((e) => e.isScheduled);
+  const nameOf = (borrowerId: string) =>
+    borrowers.find((b) => b.borrowerId === borrowerId)?.borrowerName ?? "—";
 
   return (
     <div className="flex flex-col gap-6">
       {posted.length > 0 ? (
-        <PostedTable entries={posted} actions={actions} />
+        <PostedTable entries={posted} actions={actions} nameOf={showBorrower ? nameOf : undefined} />
       ) : (
         <EmptyState message="Nothing posted yet." />
       )}
-      {scheduled.length > 0 && <ScheduledTable entries={scheduled} actions={actions} />}
+      {scheduled.length > 0 && (
+        <ScheduledTable entries={scheduled} actions={actions} nameOf={showBorrower ? nameOf : undefined} />
+      )}
     </div>
   );
 }
 
-function PostedTable({ entries, actions }: { entries: LedgerEntry[]; actions?: RowActions }) {
+/** `nameOf` given: a Borrower column is drawn, naming whose row each one is. */
+function PostedTable({
+  entries,
+  actions,
+  nameOf,
+}: {
+  entries: LedgerEntry[];
+  actions?: RowActions;
+  nameOf?: (borrowerId: string) => string;
+}) {
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-300">
       <table className="min-w-full divide-y divide-slate-300 text-sm">
         <thead className="bg-slate-50">
           <tr>
-            {["Date", "Particulars", "Vch Type", "Vch No.", "Debit", "Credit", "Balance", "Balance Bifurcation"].map((h) => (
-              <th key={h} className={HEADER_CELL}>
-                {h}
-              </th>
-            ))}
+            {["Date", ...(nameOf ? ["Borrower"] : []), "Particulars", "Vch Type", "Vch No.", "Debit", "Credit", "Balance", "Balance Bifurcation"].map(
+              (h) => (
+                <th key={h} className={HEADER_CELL}>
+                  {h}
+                </th>
+              ),
+            )}
             {actions && <th className={HEADER_CELL}>Actions</th>}
           </tr>
         </thead>
@@ -191,6 +223,7 @@ function PostedTable({ entries, actions }: { entries: LedgerEntry[]; actions?: R
           {entries.map((row) => (
             <tr key={row.id} className={`align-top ${row.id === actions?.editingId ? "bg-accent-soft" : ""}`}>
               <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">{formatDate(row.entryDate)}</td>
+              {nameOf && <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">{nameOf(row.borrowerId)}</td>}
               <td className="max-w-xs truncate px-4 py-2.5 text-slate-700" title={row.narration ?? ""}>
                 {row.narration || "—"}
               </td>
@@ -232,7 +265,15 @@ function PostedTable({ entries, actions }: { entries: LedgerEntry[]; actions?: R
   );
 }
 
-function ScheduledTable({ entries, actions }: { entries: LedgerEntry[]; actions?: RowActions }) {
+function ScheduledTable({
+  entries,
+  actions,
+  nameOf,
+}: {
+  entries: LedgerEntry[];
+  actions?: RowActions;
+  nameOf?: (borrowerId: string) => string;
+}) {
   const totalDebit = entries.reduce((sum, r) => sum + (r.debit ? Number(r.debit) : 0), 0);
   const totalCredit = entries.reduce((sum, r) => sum + (r.credit ? Number(r.credit) : 0), 0);
 
@@ -246,7 +287,7 @@ function ScheduledTable({ entries, actions }: { entries: LedgerEntry[]; actions?
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50">
             <tr>
-              {["Date", "Particulars", "Vch Type", "Vch No.", "Debit", "Credit"].map((h) => (
+              {["Date", ...(nameOf ? ["Borrower"] : []), "Particulars", "Vch Type", "Vch No.", "Debit", "Credit"].map((h) => (
                 <th key={h} className={HEADER_CELL}>
                   {h}
                 </th>
@@ -258,6 +299,7 @@ function ScheduledTable({ entries, actions }: { entries: LedgerEntry[]; actions?
             {entries.map((row) => (
               <tr key={row.id} className={row.id === actions?.editingId ? "bg-accent-soft" : undefined}>
                 <td className="whitespace-nowrap px-4 py-2.5">{formatDate(row.entryDate)}</td>
+                {nameOf && <td className="whitespace-nowrap px-4 py-2.5">{nameOf(row.borrowerId)}</td>}
                 <td className="max-w-xs truncate px-4 py-2.5" title={row.narration ?? ""}>
                   {row.narration || "—"}
                 </td>
@@ -280,7 +322,7 @@ function ScheduledTable({ entries, actions }: { entries: LedgerEntry[]; actions?
           </tbody>
           <tfoot className="bg-slate-50 font-medium text-slate-700">
             <tr>
-              <td className="px-4 py-2.5" colSpan={4}>
+              <td className="px-4 py-2.5" colSpan={nameOf ? 5 : 4}>
                 Total scheduled
               </td>
               <td className="whitespace-nowrap px-4 py-2.5">{formatCurrency(totalDebit, 2)}</td>

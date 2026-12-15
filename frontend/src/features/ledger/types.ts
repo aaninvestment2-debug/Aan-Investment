@@ -1,8 +1,18 @@
+import type { LoanBorrower } from "../loan-borrowers/types";
+
 export type LedgerVchType = "PAYMENT" | "RECEIPT" | "JOURNAL_INTEREST" | "JOURNAL_TDS";
 
 export interface LedgerEntry {
   id: string;
   loanId: string;
+  /**
+   * The one borrower this row is on. A borrower's ledger is these rows
+   * filtered by it; the consolidated ledger is the same rows unpartitioned —
+   * which is why the parts always add up to the whole.
+   */
+  borrowerId: string;
+  /** The money event this row is part of, when it was one event split across borrowers. */
+  transactionId: string | null;
   entryDate: string;
   narration: string | null;
   vchType: LedgerVchType;
@@ -73,9 +83,30 @@ export interface LedgerSettings {
   includeOpeningClosingDays: boolean;
 }
 
+/**
+ * One money event on a loan, recorded once and split across its borrowers.
+ * Its entries always add up to `totalAmount` exactly — checked before any of
+ * them is written, so a split can never be saved a paisa out.
+ */
+export interface LedgerTransaction {
+  id: string;
+  loanId: string;
+  txnDate: string;
+  txnType: "PAYMENT" | "RECEIPT";
+  totalAmount: string;
+  narration: string | null;
+  createdBy: string | null;
+  createdAt: string | null;
+}
+
 export interface LoanLedger {
   entries: LedgerEntry[];
   settings: LedgerSettings;
+  /** Who is on the loan, so the borrower selector needs no second request. */
+  borrowers: LoanBorrower[];
+  /** The borrower whose ledger this is, or null for the loan's consolidated ledger. */
+  scope: string | null;
+  transactions: LedgerTransaction[];
 }
 
 export interface CreateEntryInput {
@@ -83,6 +114,73 @@ export interface CreateEntryInput {
   vchType: "PAYMENT" | "RECEIPT";
   amount: number;
   narration?: string;
+  /**
+   * Whose entry this is. A receipt belongs to the borrower who actually paid,
+   * so it is named rather than divided. A loan with one borrower may leave it
+   * out, there being only one possible answer.
+   */
+  borrowerId?: string;
+}
+
+/**
+ * A loan-level money event, split across the loan's borrowers.
+ *
+ * `splits` omitted: the roster's own shares decide. Given: used verbatim, and
+ * it must add up to `totalAmount` to the paisa — the API refuses anything
+ * else, so the consolidated figure and its parts cannot drift.
+ */
+export interface CreateTransactionInput {
+  txnDate: string;
+  txnType: "PAYMENT" | "RECEIPT";
+  totalAmount: number;
+  narration?: string;
+  splits?: Array<{ borrowerId: string; amount: number }>;
+}
+
+export interface RecordTransactionResult {
+  transaction: { transactionId: string; totalAmount: number; entries: LedgerEntry[] } | null;
+  /** Non-null means nothing was recorded yet — it is held for approval. */
+  pendingChangeRequest: { id: string; status: string } | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Borrower-wise obligations                                           */
+/*                                                                     */
+/* What each borrower owes month by month. There is no stored          */
+/* schedule: a month's obligation IS its month-end interest journal,   */
+/* net of TDS, and the backend reads how receipts were appropriated    */
+/* against those months with the same walk the ledger and DPD use.     */
+/* Nothing is duplicated, so nothing can drift.                        */
+/* ------------------------------------------------------------------ */
+
+export interface BorrowerInstallment {
+  /** First of the accrual month, YYYY-MM-DD. */
+  month: string;
+  /** The day the month's interest journal posted — when it fell due. */
+  dueDate: string;
+  grossInterest: number;
+  tds: number;
+  /** What has to be remitted for the month: interest net of TDS. */
+  amountDue: number;
+  amountPaid: number;
+  amountRemaining: number;
+  status: "PAID" | "PART_PAID" | "UNPAID";
+  isOverdue: boolean;
+}
+
+export interface BorrowerSchedule {
+  borrowerId: string;
+  installments: BorrowerInstallment[];
+  totalDue: number;
+  totalPaid: number;
+  totalRemaining: number;
+}
+
+export interface LoanSchedules {
+  asOf: string;
+  /** The loan as a whole. Its totals are the sum of the borrowers' — the same rows, unpartitioned. */
+  consolidated: BorrowerSchedule;
+  borrowers: BorrowerSchedule[];
 }
 
 /**
@@ -127,6 +225,8 @@ export interface DpdYearRow {
 
 export interface DpdGrid {
   loanId: string;
+  /** Whose DPD this is, or null for the loan's consolidated DPD. */
+  borrowerId?: string | null;
   /** One row per year from the loan's first ledger entry to its maturity. Empty when the ledger is. */
   years: DpdYearRow[];
   current: {
