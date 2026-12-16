@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { db, kpiLedgerRows, ledgerEntries, ledgerImports, loans, users } from "../../db";
+import { borrowers, db, kpiLedgerRows, ledgerEntries, ledgerImports, loans, users } from "../../db";
 import { NotFoundError } from "../../common/errors";
 import { getNextVchNo, type LedgerDbOrTx as DbOrTx } from "../ledger/ledger.repository";
 import type { AnalyzedRow, SheetAnalysis } from "./sheet";
@@ -27,6 +27,15 @@ const notDeleted = (loanId: string) => and(eq(kpiLedgerRows.loanId, loanId), isN
 /** The database's own clock, so a row's `locked_at` and its `created_at` can never disagree. */
 const dbNow = sql`now()`;
 
+/** Rows per INSERT: ~20 parameters a row keeps a batch near 10k parameters, far under Postgres's 65,535. */
+const INSERT_BATCH = 500;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 export async function assertLoanExists(loanId: string): Promise<void> {
   const [row] = await db
     .select({ id: loans.id })
@@ -43,8 +52,10 @@ const describeEntry = (e: { entryDate: string; vchType: string; source: string }
 };
 
 /**
- * Ledger entries a sheet would clash with, described for the user. A sheet
- * can go in only where the ledger holds nothing of its own:
+ * Entries in THIS BORROWER's ledger a sheet would clash with, described for
+ * the user. On a joint loan each borrower keeps their own ledger, so another
+ * borrower's entries — even on the same dates — never clash. A sheet can go in
+ * only where the borrower's ledger holds nothing of its own:
  *
  *   - nothing at all dated within the sheet's first and last dates;
  *   - nothing before it except earlier imported history (a manual or system
@@ -52,7 +63,7 @@ const describeEntry = (e: { entryDate: string; vchType: string; source: string }
  *   - no month-end interest the ledger posted itself for a month the sheet
  *     already charges interest for.
  */
-export async function findConflicts(loanId: string, analysis: SheetAnalysis): Promise<string[]> {
+export async function findConflicts(loanId: string, borrowerId: string, analysis: SheetAnalysis): Promise<string[]> {
   if (!analysis.firstEntryDate || !analysis.lastEntryDate) return [];
 
   const clauses: SQL[] = [
@@ -72,7 +83,7 @@ export async function findConflicts(loanId: string, analysis: SheetAnalysis): Pr
   const rows = await db
     .select({ entryDate: ledgerEntries.entryDate, vchType: ledgerEntries.vchType, source: ledgerEntries.source })
     .from(ledgerEntries)
-    .where(and(eq(ledgerEntries.loanId, loanId), or(...clauses)))
+    .where(and(eq(ledgerEntries.loanId, loanId), eq(ledgerEntries.borrowerId, borrowerId), or(...clauses)))
     .orderBy(asc(ledgerEntries.entryDate))
     .limit(10);
 
@@ -90,10 +101,12 @@ const describeRange = (from: string, to: string) => (from === to ? from : `${fro
  * posted can be overwritten or quietly replaced — a second upload of the same
  * history is refused outright rather than landing a second copy of it:
  *
- *   - any posted import whose date range overlaps this sheet's;
- *   - any posted import of the same file and sheet name, whatever its dates
- *     (the same workbook re-uploaded after a few rows were appended to it
- *     overlaps too, but this names it for what it is).
+ *   - any posted import TO THE SAME BORROWER whose date range overlaps this
+ *     sheet's (on a joint loan, the other borrowers' histories cover the same
+ *     months as a matter of course);
+ *   - any posted import of the same file and sheet name, to anyone, whatever
+ *     its dates (the same workbook re-uploaded after a few rows were appended
+ *     to it, or the same sheet sent to a second borrower by mistake).
  *
  * This looks at `ledger_imports`, where `findConflicts` looks at the entries.
  * The two are complementary: an import whose entries were somehow removed
@@ -102,12 +115,14 @@ const describeRange = (from: string, to: string) => (from === to ? from : `${fro
  */
 export async function findDuplicateImports(
   loanId: string,
+  borrowerId: string,
   analysis: SheetAnalysis,
   sheet: ImportSheetInput,
 ): Promise<string[]> {
   if (!analysis.firstEntryDate || !analysis.lastEntryDate) return [];
 
   const overlaps = and(
+    eq(ledgerImports.borrowerId, borrowerId),
     lte(ledgerImports.firstEntryDate, analysis.lastEntryDate),
     gte(ledgerImports.lastEntryDate, analysis.firstEntryDate),
   )!;
@@ -152,25 +167,39 @@ export async function findDuplicateImports(
  * is no window in which an imported row exists unlocked, and no second pass
  * that could be interrupted and leave one that way. Returns the import's id
  * and how many entries it locked.
+ *
+ * Every row goes into ONE borrower's ledger — `borrowerId`, chosen per sheet
+ * by the user (and checked to be on the loan by the service). A sheet is one
+ * running account with no borrower-wise split in it to read, so it is never
+ * divided between borrowers: on a joint loan each borrower's own sheet is
+ * their own import.
+ *
+ * Runs inside the caller's transaction (`insertImports`), so the histories of
+ * one upload post together or not at all.
  */
-export async function insertImport(input: {
-  loanId: string;
-  sheet: ImportSheetInput;
-  analysis: SheetAnalysis;
-  importedBy: string;
-  /** Runs inside the import's own transaction — see kpi-ledger.service.ts. */
-  onPosted?: (posted: { importId: string; lockedEntryCount: number }, tx: DbOrTx) => Promise<void>;
-}): Promise<{ importId: string; lockedEntryCount: number }> {
-  const { loanId, sheet, analysis } = input;
-
-  return db.transaction(async (tx) => {
+async function insertImport(
+  tx: DbOrTx,
+  input: {
+    loanId: string;
+    borrowerId: string;
+    sheet: ImportSheetInput;
+    analysis: SheetAnalysis;
+    importedBy: string;
+    /** Runs inside the transaction — see kpi-ledger.service.ts. */
+    onPosted?: (posted: { importId: string; lockedEntryCount: number }, tx: DbOrTx) => Promise<void>;
+  },
+): Promise<{ importId: string; lockedEntryCount: number }> {
+  const { loanId, borrowerId, sheet, analysis } = input;
+  {
     const [created] = await tx
       .insert(ledgerImports)
       .values({
         loanId,
+        borrowerId,
         fileName: sheet.fileName ?? null,
         sheetName: sheet.sheetName ?? null,
         meta: sheet.meta ?? null,
+        storagePath: sheet.storagePath ?? null,
         rowCount: analysis.rows.length,
         firstEntryDate: analysis.firstEntryDate!,
         lastEntryDate: analysis.lastEntryDate!,
@@ -188,34 +217,38 @@ export async function insertImport(input: {
       .where(eq(kpiLedgerRows.loanId, loanId));
     let rowIndex = (maxRow?.maxIndex ?? -1) + 1;
 
-    await tx.insert(kpiLedgerRows).values(
-      sheet.rows.map((r) => ({
-        loanId,
-        importId,
-        rowIndex: rowIndex++,
-        sheetName: sheet.sheetName ?? null,
-        entryDate: r.date,
-        particulars: [r.particulars, r.narration].filter(Boolean).join(" — "),
-        drCr: r.drCr ?? null,
-        vchType: r.vchType,
-        vchNo: r.vchNo,
-        debit: r.debit,
-        credit: r.credit,
-        balance: r.balance,
-        sourceFileName: sheet.fileName ?? null,
-        sourceMeta: sheet.meta ?? null,
-        importedBy: input.importedBy,
-      })),
-    );
+    // Batched: one round trip per INSERT_BATCH rows instead of per row (a big
+    // sheet row-by-row outlasts the gateway timeout), and each statement stays
+    // well under Postgres's 65,535 bound-parameter limit.
+    const rawRows = sheet.rows.map((r) => ({
+      loanId,
+      importId,
+      rowIndex: rowIndex++,
+      sheetName: r.sheetName ?? sheet.sheetName ?? null,
+      entryDate: r.date,
+      particulars: [r.particulars, r.narration].filter(Boolean).join(" — "),
+      drCr: r.drCr ?? null,
+      vchType: r.vchType,
+      vchNo: r.vchNo,
+      debit: r.debit,
+      credit: r.credit,
+      balance: r.balance,
+      sourceFileName: sheet.fileName ?? null,
+      sourceMeta: sheet.meta ?? null,
+      importedBy: input.importedBy,
+    }));
+    for (const batch of chunks(rawRows, INSERT_BATCH)) await tx.insert(kpiLedgerRows).values(batch);
 
-    // The ledger entries, in sheet order — the insert order is the same-day order.
+    // The ledger entries, in sheet order. Rows of a multi-row INSERT take their
+    // sequence_no in VALUES order, so the insert order is still the same-day order.
     let vchNo = Number(await getNextVchNo(loanId, tx));
     const postable = analysis.rows.filter((r): r is AnalyzedRow & { kind: NonNullable<AnalyzedRow["kind"]> } => r.kind !== null);
-    for (const r of postable) {
+    const entries = postable.map((r) => {
       const isDebit = r.kind === "PAYMENT" || r.kind === "JOURNAL_INTEREST";
       const isJournal = r.kind === "JOURNAL_INTEREST" || r.kind === "JOURNAL_TDS";
-      await tx.insert(ledgerEntries).values({
+      return {
         loanId,
+        borrowerId,
         entryDate: r.entryDate!,
         narration: r.narration,
         vchType: r.kind,
@@ -224,20 +257,36 @@ export async function insertImport(input: {
         credit: isDebit ? null : r.amount!.toFixed(2),
         accrualMonth: isJournal ? `${r.entryDate!.slice(0, 7)}-01` : null,
         isSystemGenerated: false,
-        source: "IMPORT",
+        source: "IMPORT" as const,
         importId,
         sourceVchType: r.sourceVchType,
         sourceVchNo: r.sourceVchNo,
         // Imported, therefore locked — in the same statement that posts it.
         lockedAt: dbNow,
-      });
-    }
+      };
+    });
+    for (const batch of chunks(entries, INSERT_BATCH)) await tx.insert(ledgerEntries).values(batch);
 
     const posted = { importId, lockedEntryCount: postable.length };
     // The audit row goes in here, so a committed import is always a recorded one.
     await input.onPosted?.(posted, tx);
 
     return posted;
+  }
+}
+
+/**
+ * Posts one upload's histories — one per borrower — in ONE transaction: a
+ * joint loan's import never lands half done. Each is posted, locked and
+ * audited exactly as `insertImport` describes.
+ */
+export async function insertImports(
+  items: Array<Parameters<typeof insertImport>[1]>,
+): Promise<Array<{ importId: string; lockedEntryCount: number; borrowerId: string }>> {
+  return db.transaction(async (tx) => {
+    const out: Array<{ importId: string; lockedEntryCount: number; borrowerId: string }> = [];
+    for (const item of items) out.push({ ...(await insertImport(tx, item)), borrowerId: item.borrowerId });
+    return out;
   });
 }
 
@@ -245,6 +294,8 @@ export async function listImports(loanId: string): Promise<LedgerImportSummary[]
   const rows = await db
     .select({
       id: ledgerImports.id,
+      borrowerId: ledgerImports.borrowerId,
+      borrowerName: borrowers.name,
       fileName: ledgerImports.fileName,
       sheetName: ledgerImports.sheetName,
       meta: ledgerImports.meta,
@@ -255,12 +306,26 @@ export async function listImports(loanId: string): Promise<LedgerImportSummary[]
       closingBalance: ledgerImports.closingBalance,
       importedByName: sql<string | null>`case when ${users.id} is null then null else trim(concat(${users.firstName}, ' ', coalesce(${users.lastName}, ''))) end`,
       importedAt: ledgerImports.createdAt,
+      hasFile: sql<boolean>`${ledgerImports.storagePath} is not null`,
     })
     .from(ledgerImports)
     .leftJoin(users, eq(ledgerImports.importedBy, users.id))
+    .leftJoin(borrowers, eq(ledgerImports.borrowerId, borrowers.id))
     .where(eq(ledgerImports.loanId, loanId))
     .orderBy(desc(ledgerImports.firstEntryDate));
   return rows;
+}
+
+/** Where an import's original workbook is kept, with the name it was uploaded as. 404 when the import or its file is missing. */
+export async function findImportFile(loanId: string, importId: string): Promise<{ storagePath: string; fileName: string | null }> {
+  const [row] = await db
+    .select({ storagePath: ledgerImports.storagePath, fileName: ledgerImports.fileName })
+    .from(ledgerImports)
+    .where(and(eq(ledgerImports.id, importId), eq(ledgerImports.loanId, loanId)))
+    .limit(1);
+  if (!row) throw new NotFoundError(`Import ${importId} not found for loan ${loanId}.`);
+  if (!row.storagePath) throw new NotFoundError("This import was posted before original files were kept, so there is no file to download.");
+  return { storagePath: row.storagePath, fileName: row.fileName };
 }
 
 /**

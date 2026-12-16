@@ -1,13 +1,52 @@
-import { apiRequest } from "../../lib/api";
-import type { CreateEntryInput, DpdGrid, LedgerEntry, LoanLedger, UpdateEntryInput } from "./types";
+import { apiRequest, toQueryString } from "../../lib/api";
+import type {
+  CreateEntryInput,
+  CreateTransactionInput,
+  DpdGrid,
+  LedgerEntry,
+  LoanLedger,
+  LoanSchedules,
+  RecordTransactionResult,
+  UpdateEntryInput,
+} from "./types";
 
 interface Envelope<T> {
   success: true;
   data: T;
 }
 
-export async function getLedger(loanId: string): Promise<LoanLedger> {
-  const res = await apiRequest<Envelope<LoanLedger>>(`/ledger/${loanId}`);
+/**
+ * The loan's ledger. With `borrowerId`, that borrower's own ledger; without
+ * it, the loan's consolidated ledger. Both read the same rows — one is a
+ * filter over the other, never a second copy — so they cannot disagree.
+ */
+export async function getLedger(loanId: string, borrowerId?: string | null): Promise<LoanLedger> {
+  const res = await apiRequest<Envelope<LoanLedger>>(
+    `/ledger/${loanId}${toQueryString({ borrowerId: borrowerId ?? undefined })}`,
+  );
+  return res.data;
+}
+
+/**
+ * Records one money event and splits it across the loan's borrowers: the
+ * shares decide the split unless `splits` names the amounts. Either way the
+ * parts must come to the total exactly, and the whole thing is written in one
+ * transaction — there is no state in which a loan has been part-disbursed.
+ */
+export async function createTransaction(
+  loanId: string,
+  input: CreateTransactionInput,
+): Promise<RecordTransactionResult> {
+  const res = await apiRequest<Envelope<RecordTransactionResult>>(`/ledger/${loanId}/transactions`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/** What each borrower owes month by month, and the loan as a whole. */
+export async function getSchedules(loanId: string): Promise<LoanSchedules> {
+  const res = await apiRequest<Envelope<LoanSchedules>>(`/ledger/${loanId}/schedules`);
   return res.data;
 }
 
@@ -40,7 +79,10 @@ export async function deleteEntry(loanId: string, entryId: string): Promise<Ledg
   return res.data;
 }
 
-export async function getDpdHistory(loanId: string): Promise<DpdGrid> {
-  const res = await apiRequest<Envelope<DpdGrid>>(`/ledger/${loanId}/dpd`);
+/** Month-by-month DPD: one borrower's, or the loan's consolidated, as `borrowerId` says. */
+export async function getDpdHistory(loanId: string, borrowerId?: string | null): Promise<DpdGrid> {
+  const res = await apiRequest<Envelope<DpdGrid>>(
+    `/ledger/${loanId}/dpd${toQueryString({ borrowerId: borrowerId ?? undefined })}`,
+  );
   return res.data;
 }

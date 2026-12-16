@@ -26,6 +26,16 @@ export function getAccessToken(): string | null {
   return accessToken;
 }
 
+/** Called when the server rejects the session (401) — AuthContext sends the user to the login page. */
+let onUnauthorized: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+/** Long enough for slow imports and OCR; short enough that a hung server shows an error instead of spinning forever. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
 export interface FieldError {
   field: string;
   message: string;
@@ -63,18 +73,36 @@ async function parseErrorBody(
 }
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    credentials: "include", // send the httpOnly refresh cookie on /auth/* calls
-    headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      ...init?.headers,
-    },
-  });
+  const sentToken = accessToken;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      credentials: "include", // send the httpOnly refresh cookie on /auth/* calls
+      headers: {
+        ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+        ...(sentToken ? { Authorization: `Bearer ${sentToken}` } : {}),
+        ...init?.headers,
+      },
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new ApiError("The server is not responding. Please try again in a minute.", 0, "TIMEOUT");
+    }
+    if (err instanceof DOMException && err.name === "AbortError") throw err; // caller cancelled
+    throw new ApiError("Could not reach the server. Check your internet connection and try again.", 0, "NETWORK");
+  }
 
   if (!res.ok) {
     const { message, code, details } = await parseErrorBody(res);
+    // Only a request that carried a session counts as "session expired" — a
+    // wrong password on the login form is a 401 too, and must stay on the form.
+    if (res.status === 401 && sentToken) onUnauthorized?.();
+    // 502/503/504 come from the gateway as an HTML page, not our JSON — say what it means.
+    if (res.status >= 502 && res.status <= 504) {
+      throw new ApiError("The server is not responding. Please try again in a minute.", res.status, "UNAVAILABLE");
+    }
     throw new ApiError(message, res.status, code, details);
   }
 

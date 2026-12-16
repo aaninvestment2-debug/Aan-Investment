@@ -6,6 +6,7 @@ export type { RequestActor };
 /** The kinds of records a change request can be filed against. */
 export type ChangeRequestEntityType =
     | "LOAN"
+    | "LOAN_BORROWER"
     | "COLLATERAL"
     | "COLLATERAL_INSURANCE"
     | "LEDGER_ENTRY"

@@ -117,8 +117,14 @@ export const config = {
     rateLimit: {
         /** Sliding window length. */
         windowMs: 15 * 60 * 1000, // 15 minutes
-        /** Max requests per IP per window (global API limiter). */
-        max: 100,
+        /**
+         * Max requests per IP per window (global API limiter). A whole office
+         * shares one public IP and every page fires several requests, so this
+         * is sized for a team, not a single browser.
+         */
+        max: 2000,
+        /** Failed logins allowed per IP + email per window. Successful logins don't count. */
+        loginMaxFailures: 10,
     },
 
     auth: {

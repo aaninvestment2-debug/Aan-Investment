@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { importSheetSchema } from "./kpi-ledger.validators";
+import type { importHistoriesSchema, importSheetSchema } from "./kpi-ledger.validators";
 import type { SheetAnalysis } from "./sheet";
 
 /**
@@ -30,9 +30,12 @@ export interface PaginatedKpiLedgerRows {
 }
 
 export type ImportSheetInput = z.infer<typeof importSheetSchema>;
+export type ImportHistoriesInput = z.infer<typeof importHistoriesSchema>;
 
 /** What posting a sheet would do, and everything that stops it. */
 export interface ImportPreview extends SheetAnalysis {
+  /** The borrower whose ledger this history goes into. */
+  borrowerId: string;
   /** Existing ledger entries the sheet would clash with. Posting needs this empty. */
   conflicts: string[];
   /**
@@ -47,6 +50,8 @@ export interface ImportPreview extends SheetAnalysis {
 /** One posted import, as listed on the loan's Imported history tab. */
 export interface LedgerImportSummary {
   id: string;
+  borrowerId: string;
+  borrowerName: string | null;
   fileName: string | null;
   sheetName: string | null;
   meta: string | null;
@@ -57,4 +62,6 @@ export interface LedgerImportSummary {
   closingBalance: string;
   importedByName: string | null;
   importedAt: Date | null;
+  /** True when the original workbook was kept and can be downloaded. */
+  hasFile: boolean;
 }

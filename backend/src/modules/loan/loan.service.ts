@@ -28,6 +28,10 @@ import { AUDIT_ENTITY } from "../audit/audit.constants";
 import { recordAudit } from "../audit/audit.service";
 import { registerApplier, submitChangeRequest } from "../change-request/change-request.service";
 import { CHANGE_REQUEST_ENTITY } from "../change-request/change-request.constants";
+import { createRoster } from "../loan-borrower/loan-borrower.service";
+import * as loanBorrowerRepository from "../loan-borrower/loan-borrower.repository";
+import type { LoanBorrowerWithDetail } from "../loan-borrower/loan-borrower.types";
+import type { LoanBorrowerRosterInput } from "../loan-borrower/loan-borrower.types";
 import type {
     CreateLoanInput,
     ListLoansQuery,
@@ -144,11 +148,11 @@ const syncInterestConfig = async (
     );
 };
 
-/** Ensure the referenced borrower exists (required on create). */
+/** Ensure a referenced borrower exists (every member of the roster, on create). */
 const assertBorrowerExists = async (borrowerId: string): Promise<void> => {
     if (!(await loanRepository.borrowerExists(borrowerId))) {
         throw new BadRequestError(
-            "borrowerId does not reference an existing borrower",
+            `borrowerId '${borrowerId}' does not reference an existing borrower`,
             { field: "borrowerId" },
         );
     }
@@ -184,18 +188,37 @@ const assertAccountNumberUnique = async (
     }
 };
 
+/**
+ * The roster a loan is created with, whichever way the request put it.
+ *
+ * An individual loan is not a special case with its own code path: it is a
+ * roster of one, PRIMARY, at 100%. The same rows, the same rules, and the
+ * same shape migration 0006 gave every loan that predates joint borrowers —
+ * so there is exactly one notion of "who is on a loan" in the system.
+ */
+const rosterFrom = (input: CreateLoanInput): LoanBorrowerRosterInput => {
+    if (input.borrowers && input.borrowers.length > 0) return input.borrowers;
+    return [{ borrowerId: input.borrowerId!, role: "PRIMARY" as const, sharePercent: 100 }];
+};
+
 export const createLoan = async (
     input: CreateLoanInput,
 ): Promise<LoanWithBorrower> => {
     await assertAccountNumberUnique(input.loanAccountNumber);
-    await assertBorrowerExists(input.borrowerId);
+
+    const roster = rosterFrom(input);
+    const primaryBorrowerId = roster.find((r) => r.role === "PRIMARY")!.borrowerId;
+    for (const member of roster) {
+        await assertBorrowerExists(member.borrowerId);
+    }
+
     if (input.relationshipManagerId) {
         await assertRelationshipManagerExists(input.relationshipManagerId);
     }
 
     const values: NewLoan = {
         loanAccountNumber: input.loanAccountNumber,
-        borrowerId: input.borrowerId,
+        borrowerId: primaryBorrowerId,
         loanType: input.loanType,
         repaymentType: input.repaymentType,
         sanctionedAmount: toMoney(input.sanctionedAmount)!,
@@ -237,6 +260,10 @@ export const createLoan = async (
     // the loan only afterwards, as Payment entries on its ledger.
     const id = await db.transaction(async (tx) => {
         const loanId = await loanRepository.create(values, tx);
+        // The roster commits with the loan: there is no instant at which a
+        // loan exists without knowing whose it is, and `loans.borrower_id` is
+        // set from the roster's own primary rather than alongside it.
+        await createRoster(loanId, roster, tx);
         await syncInterestConfig(loanId, null, input, input.sanctionDate ?? today(), tx);
         return loanId;
     });
@@ -274,6 +301,7 @@ export const getLoanById = async (
         irr: number | null;
         interestConfig: CurrentInterestConfig;
         interestAccrual: InterestAccrual;
+        borrowers: LoanBorrowerWithDetail[];
     }
 > => {
     const loan = await loanRepository.findById(id);
@@ -288,16 +316,24 @@ export const getLoanById = async (
     // Journal row shows yet. Read-only, and attached to the detail response
     // only — the Loans list keeps the columns it has.
     const interestAccrual = await getLoanAccrual(id);
-    return { ...enriched!, irr: irrs.get(id) ?? null, interestConfig, interestAccrual };
+    // Who the loan is held by, primary first, each with their share and the
+    // principal it comes to — what the Loan Details page lists.
+    const borrowers = await loanBorrowerRepository.findByLoan(id);
+    return { ...enriched!, irr: irrs.get(id) ?? null, interestConfig, interestAccrual, borrowers };
 };
 
 export const listLoans = async (
     query: ListLoansQuery,
-): Promise<{ data: LoanWithMetrics[]; meta: PaginationMeta }> => {
+): Promise<{ data: (LoanWithMetrics & { borrowers: LoanBorrowerWithDetail[] })[]; meta: PaginationMeta }> => {
     const { rows, total }: PaginatedResult<LoanWithBorrower> =
         await loanRepository.findAll(query);
+
+    const enriched = await enrichWithMetrics(rows);
+    // One read for every roster rather than one per loan.
+    const rosters = await loanBorrowerRepository.findByLoans(enriched.map((l) => l.id));
+
     return {
-        data: await enrichWithMetrics(rows),
+        data: enriched.map((loan) => ({ ...loan, borrowers: rosters.get(loan.id) ?? [] })),
         meta: buildPaginationMeta(query.page, query.limit, total),
     };
 };
@@ -358,9 +394,18 @@ export const updateLoan = async (
     ) {
         await assertAccountNumberUnique(input.loanAccountNumber, id);
     }
-    if (input.borrowerId !== undefined) {
-        await assertBorrowerExists(input.borrowerId);
+    /* The primary borrower is the roster's to state, not this editor's. Were
+       it patchable here, `loans.borrower_id` and the PRIMARY row could come
+       to disagree, and every module that joins through the column would be
+       reading a different loan from the one the roster describes. Changing
+       the roster goes through the loan-borrower module, which writes both. */
+    if (input.borrowerId !== undefined && input.borrowerId !== existing.borrowerId) {
+        throw new BadRequestError(
+            "A loan's primary borrower cannot be changed here. Manage the loan's borrowers on the loan itself.",
+            { field: "borrowerId" },
+        );
     }
+
     if (input.relationshipManagerId) {
         await assertRelationshipManagerExists(input.relationshipManagerId);
     }
@@ -370,7 +415,7 @@ export const updateLoan = async (
     const patch: Partial<NewLoan> = {};
     if (input.loanAccountNumber !== undefined)
         patch.loanAccountNumber = input.loanAccountNumber;
-    if (input.borrowerId !== undefined) patch.borrowerId = input.borrowerId;
+    // borrowerId is deliberately not patched — see the check above.
     if (input.loanType !== undefined) patch.loanType = input.loanType;
     if (input.securityType !== undefined) patch.securityType = input.securityType;
     if ("otherSecurityType" in input)

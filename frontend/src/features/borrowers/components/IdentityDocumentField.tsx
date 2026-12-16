@@ -11,13 +11,17 @@ import { OCR_DOCUMENT_TYPE_FOR_KIND, type StoredIdentityDocument } from "../Borr
 import { extractDocumentData } from "../../ocr/api";
 
 /** Photos only. The backend enforces the same allowlist and a 10 MB cap. */
-const ACCEPTED_FILE_TYPES = ".jpg,.jpeg,.png";
+const ACCEPTED_FILE_TYPES = ".jpg,.jpeg,.png,.pdf";
 
 /**
  * Formats OCR can read. Same list as the picker allows - `accept` is only a
  * hint to the file dialog and can be bypassed, so this still has to be checked.
  */
-const OCR_READABLE_TYPES = new Set(["image/jpeg", "image/png"]);
+const OCR_READABLE_TYPES = new Set([
+    "image/jpeg",
+    "image/png",
+    "application/pdf",
+]);
 
 /**
  * Compact upload control nested inside an `IdentityFieldGroup` (so it renders

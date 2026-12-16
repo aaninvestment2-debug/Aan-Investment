@@ -6,6 +6,7 @@ import { ErrorState, SuccessState } from "../../../components/ui/States";
 import { ApiError } from "../../../lib/api";
 import { createEntry, updateEntry } from "../api";
 import type { LedgerEntry, UpdateEntryInput } from "../types";
+import type { LoanBorrower } from "../../loan-borrowers/types";
 
 /** Today in the user's own calendar — toISOString() would give yesterday's date before 05:30 IST. */
 function todayIso(): string {
@@ -18,10 +19,12 @@ interface FormState {
   vchType: "PAYMENT" | "RECEIPT";
   amount: string;
   narration: string;
+  /** Whose entry this is. Empty on a single-borrower loan, where there is only one answer. */
+  borrowerId: string;
 }
 
-function blankState(): FormState {
-  return { entryDate: todayIso(), vchType: "PAYMENT", amount: "", narration: "" };
+function blankState(borrowerId = ""): FormState {
+  return { entryDate: todayIso(), vchType: "PAYMENT", amount: "", narration: "", borrowerId };
 }
 
 function stateOf(entry: LedgerEntry): FormState {
@@ -30,6 +33,7 @@ function stateOf(entry: LedgerEntry): FormState {
     vchType: entry.vchType as "PAYMENT" | "RECEIPT",
     amount: String(Number(entry.debit ?? entry.credit ?? 0)),
     narration: entry.narration ?? "",
+    borrowerId: entry.borrowerId,
   };
 }
 
@@ -58,18 +62,31 @@ function changedFields(before: FormState, after: FormState, amount: number): Upd
 export function EntryForm({
   loanId,
   entry,
+  borrowers = [],
+  defaultBorrowerId,
   onSaved,
   onCancel,
 }: {
   loanId: string;
   /** The entry being edited. Omitted to record a new one. */
   entry?: LedgerEntry;
+  /**
+   * Who is on the loan. With more than one, the entry has to name whose it is:
+   * a receipt belongs to the borrower who actually paid, and nothing here
+   * divides one between them.
+   */
+  borrowers?: LoanBorrower[];
+  /** Pre-selected borrower — the one whose ledger is open, when one is. */
+  defaultBorrowerId?: string | null;
   onSaved: () => void;
   /** Leave editing without saving. Omitted in record mode. */
   onCancel?: () => void;
 }) {
   const isEditing = !!entry;
-  const [initial, setInitial] = useState<FormState>(entry ? stateOf(entry) : blankState());
+  const isJoint = borrowers.length > 1;
+  const [initial, setInitial] = useState<FormState>(
+    entry ? stateOf(entry) : blankState(defaultBorrowerId ?? ""),
+  );
   const [form, setForm] = useState<FormState>(initial);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +105,11 @@ export function EntryForm({
     const parsedAmount = Number.parseFloat(form.amount);
     if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
       setError("Enter a valid amount.");
+      return;
+    }
+
+    if (isJoint && !isEditing && !form.borrowerId) {
+      setError("Say whose entry this is. On a loan with several borrowers an entry is recorded against one of them, never divided between them.");
       return;
     }
 
@@ -110,8 +132,9 @@ export function EntryForm({
           vchType: form.vchType,
           amount: parsedAmount,
           narration: form.narration || undefined,
+          borrowerId: form.borrowerId || undefined,
         });
-        setForm(blankState());
+        setForm(blankState(defaultBorrowerId ?? ""));
       }
       onSaved();
     } catch (err) {
@@ -138,7 +161,33 @@ export function EntryForm({
           </p>
         )}
       </div>
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+      <form
+        onSubmit={handleSubmit}
+        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:items-end ${isJoint ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}
+      >
+        {isJoint &&
+          (isEditing ? (
+            <TextField
+              label="Borrower"
+              value={borrowers.find((b) => b.borrowerId === entry.borrowerId)?.borrowerName ?? "—"}
+              disabled
+              title="Which borrower an entry was recorded against is part of the record of money that moved, and does not change."
+            />
+          ) : (
+            <SelectField
+              label={form.vchType === "RECEIPT" ? "Received from" : "Paid to"}
+              value={form.borrowerId}
+              onChange={(e) => set("borrowerId", e.target.value)}
+              required
+            >
+              <option value="">Select a borrower</option>
+              {borrowers.map((b) => (
+                <option key={b.borrowerId} value={b.borrowerId} disabled={b.status === "INACTIVE"}>
+                  {b.borrowerName} ({Number(b.sharePercent)}%{b.status === "INACTIVE" ? ", inactive" : ""})
+                </option>
+              ))}
+            </SelectField>
+          ))}
         <TextField
           label="Date"
           type="date"
@@ -166,7 +215,7 @@ export function EntryForm({
         <div className="lg:col-span-2">
           <TextAreaField label="Narration" value={form.narration} onChange={(e) => set("narration", e.target.value)} />
         </div>
-        <div className="flex flex-wrap gap-2 lg:col-span-5">
+        <div className={`flex flex-wrap gap-2 ${isJoint ? "lg:col-span-6" : "lg:col-span-5"}`}>
           <Button type="submit" disabled={isSaving}>
             {isSaving ? (isEditing ? "Saving…" : "Recording…") : isEditing ? "Save changes" : "Record entry"}
           </Button>

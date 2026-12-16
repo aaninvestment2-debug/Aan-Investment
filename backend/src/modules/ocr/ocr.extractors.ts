@@ -5,7 +5,8 @@
  * the *entire* trimmed input; here we're searching a whole page of text.
  */
 
-const PAN_IN_TEXT = /[A-Z]{5}[0-9]{4}[A-Z]/;
+const PAN_IN_TEXT =
+    /\b([A-Z](?:[ \t]*[A-Z]){4})[ \t]*(\d(?:[ \t]*\d){3})[ \t]*([A-Z])\b/;
 const GSTIN_IN_TEXT = /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/;
 /**
  * Aadhaar numbers are printed as three space-separated groups of 4 digits, all
@@ -14,7 +15,8 @@ const GSTIN_IN_TEXT = /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/;
  * the tail of a "DOB: 01/01/1990" line plus the start of the next line) into
  * a garbage 12-digit number instead of not matching at all.
  */
-const AADHAAR_IN_TEXT = /\b(\d{4}) ?(\d{4}) ?(\d{4})\b/;
+const AADHAAR_IN_TEXT =
+    /\b(\d{4})[ \t]*(\d{4})[ \t]*(\d{4})\b/;
 /**
  * CKYC numbers are a plain 14-digit run - the least distinctive thing on a
  * page, so this is the weakest extractor here and the one most likely to pick
@@ -28,7 +30,11 @@ const CKYC_IN_TEXT = /\b\d{14}\b/;
 
 export function extractPan(text: string): string | null {
     const match = text.toUpperCase().match(PAN_IN_TEXT);
-    return match?.[0] ?? null;
+
+    if (!match) return null;
+
+    return `${match[1]}${match[2]}${match[3]}`
+        .replace(/[ \t]/g, "");
 }
 
 export function extractGstin(text: string): string | null {

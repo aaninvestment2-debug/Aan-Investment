@@ -19,6 +19,15 @@ export function ImportPanel({
     if (!file) return;
     setFileName(file.name);
     setError(null);
+    if (!/\.xlsx$/i.test(file.name)) {
+      setError(
+        /\.xls$/i.test(file.name)
+          ? "This is an older .xls file. Open it in Excel, choose File → Save As → Excel Workbook (.xlsx), and upload that."
+          : "Only Excel .xlsx files can be imported.",
+      );
+      e.target.value = "";
+      return;
+    }
     try {
       await onImport(file);
     } catch (err) {
@@ -34,21 +43,21 @@ export function ImportPanel({
       <div className="mb-3">
         <h2 className="text-sm font-semibold text-slate-900">Upload Ledger Excel</h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          An <span className="font-medium">.xlsx</span> / <span className="font-medium">.xls</span> export with
-          Date, Particulars, Vch Type, Vch No., Debit, Credit and Balance columns. Values are read exactly as they
-          appear in the sheet.
+          An <span className="font-medium">.xlsx</span> export with Date, Particulars, Vch Type, Vch No., Debit, Credit
+          and Balance columns. Values are read exactly as they appear in the sheet, and the original file is kept so it
+          can be downloaded later.
         </p>
       </div>
 
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         className="hidden"
         onChange={handleFileChange}
       />
       <Button type="button" onClick={() => fileInputRef.current?.click()} disabled={isImporting}>
-        {isImporting ? "Reading…" : "Choose Excel File"}
+        {isImporting ? "Uploading…" : "Choose Excel File"}
       </Button>
 
       {fileName && !error && (

@@ -14,23 +14,70 @@ import { deleteLoan, getLoan } from "./api";
 import { LoanOverviewTab } from "./components/LoanOverviewTab";
 import { LoanLedgerTab } from "./components/LoanLedgerTab";
 import { LoanDpdTab } from "./components/LoanDpdTab";
+import { LoanScheduleTab } from "./components/LoanScheduleTab";
+import { LoanBorrowersPanel } from "../loan-borrowers/components/LoanBorrowersPanel";
 import { LoanDocumentsTab } from "./components/LoanDocumentsTab";
 import { LoanHistoryTab } from "./components/LoanHistoryTab";
 import { LoanCollateral } from "../collateral/components/LoanCollateral";
 import { GuarantorsSection } from "../guarantors/components/GuarantorsSection";
 import type { Loan } from "./types";
 
-type TabKey = "overview" | "ledger" | "dpd" | "documents" | "collateral" | "guarantors" | "history";
+type TabKey =
+  | "overview"
+  | "borrowers"
+  | "ledger"
+  | "schedule"
+  | "dpd"
+  | "documents"
+  | "collateral"
+  | "guarantors"
+  | "history";
 
 const TABS: TabDef<TabKey>[] = [
   { key: "overview", label: "Overview" },
+  { key: "borrowers", label: "Borrowers" },
   { key: "ledger", label: "Ledger" },
+  { key: "schedule", label: "Schedule" },
   { key: "dpd", label: "DPD history" },
   { key: "documents", label: "Documents" },
   { key: "collateral", label: "Collateral" },
   { key: "guarantors", label: "Guarantors" },
   { key: "history", label: "Imported history" },
 ];
+
+/**
+ * Who the loan is for, in the page header: the primary borrower, and on a
+ * joint loan every other borrower with the share they carry. Each links to
+ * the borrower; the count links to the Borrowers tab, where the roster can be
+ * changed.
+ */
+function BorrowerLine({ loan }: { loan: Loan }) {
+  const roster = loan.borrowers ?? [];
+
+  if (roster.length < 2) {
+    return (
+      <Link to={`/borrowers/${loan.borrowerId}`} className="font-medium text-accent hover:underline">
+        {loan.borrowerName ?? "Borrower"}
+      </Link>
+    );
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      {roster.map((b, i) => (
+        <span key={b.borrowerId} className="inline-flex items-baseline gap-1">
+          {i > 0 && <span className="text-slate-300">·</span>}
+          <Link to={`/borrowers/${b.borrowerId}`} className="font-medium text-accent hover:underline">
+            {b.borrowerName}
+          </Link>
+          <span className="text-xs text-slate-500">
+            {b.role === "PRIMARY" ? "primary" : "joint"} {Number(b.sharePercent)}%
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 /** The loan's headline figures — the same seven, in the same words, on every tab. */
 function loanFigures(loan: Loan): MoneyFigure[] {
@@ -105,13 +152,14 @@ export function LoanPage() {
             <Badge status={loan.classification} />
             <Badge status={loan.status} />
             {hasPendingApproval && <Badge status="PENDING" label="Approval pending" />}
+            {(loan.borrowers?.length ?? 1) > 1 && (
+              <Badge status="OPEN" label={`Joint · ${loan.borrowers!.length} borrowers`} />
+            )}
           </>
         }
         description={
           <>
-            <Link to={`/borrowers/${loan.borrowerId}`} className="font-medium text-accent hover:underline">
-              {loan.borrowerName ?? "Borrower"}
-            </Link>
+            <BorrowerLine loan={loan} />
             {loan.nextDueDate && (
               <span className="ml-4 text-slate-500">
                 {FIGURE.nextDue} {formatDate(loan.nextDueDate)}
@@ -153,7 +201,9 @@ export function LoanPage() {
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
 
       {tab === "overview" && <LoanOverviewTab loan={loan} />}
+      {tab === "borrowers" && <LoanBorrowersPanel loanId={loanId} />}
       {tab === "ledger" && <LoanLedgerTab loanId={loanId} />}
+      {tab === "schedule" && <LoanScheduleTab loanId={loanId} />}
       {tab === "dpd" && <LoanDpdTab loanId={loanId} />}
       {tab === "documents" && <LoanDocumentsTab loanId={loanId} />}
       {tab === "collateral" && <LoanCollateral loanId={loanId} isUnsecured={loan.loanType === "UNSECURED"} />}

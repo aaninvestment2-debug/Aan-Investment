@@ -21,7 +21,11 @@ export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
  * reads pixels - a PDF has nothing for it to look at - so accepting one would
  * store a file the auto-read could never use.
  */
-export const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png"] as const;
+export const ALLOWED_MIME_TYPES = [
+    "image/jpeg",
+    "image/png",
+    "application/pdf",
+] as const;
 
 let client: SupabaseClient | null = null;
 
