@@ -44,12 +44,29 @@ export const ledgerImports = pgTable("ledger_imports", {
         })
         .notNull(),
 
+    /**
+     * Whose ledger this history is. On a joint loan every borrower keeps their
+     * own ledger, so each borrower's sheets post as their own import; on an
+     * individual loan it is the one borrower. Imports from before this column
+     * were all posted to the primary borrower, and were backfilled as such.
+     */
+    borrowerId: uuid("borrower_id")
+        .references(() => borrowers.id)
+        .notNull(),
+
     fileName: varchar("file_name", { length: 255 }),
 
     sheetName: varchar("sheet_name", { length: 255 }),
 
     /** Everything above the sheet's column header — title, account, period — verbatim. */
     meta: text("meta"),
+
+    /**
+     * The original uploaded workbook in private storage — the backup anyone can
+     * download later. Null for imports posted before the file was kept. The file
+     * is kept even if the import is removed: it is the client's own record.
+     */
+    storagePath: varchar("storage_path", { length: 500 }),
 
     rowCount: integer("row_count").notNull(),
 

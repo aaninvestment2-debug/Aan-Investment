@@ -28,9 +28,10 @@ export function KpiLedgerSection({ loanId }: { loanId: string }) {
     <section>
       <h3 className="mb-1 text-base font-semibold text-slate-900">Rows as imported</h3>
       <p className="mb-3 text-sm text-slate-500">Exactly as the sheets showed them. {data.total} rows.</p>
-      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+      {/* About 8 rows tall; the rest scroll inside the box, under a header that stays put. */}
+      <div className="max-h-[22rem] overflow-auto rounded-lg border border-slate-200 bg-white">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
-          <thead className="bg-slate-50">
+          <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_var(--color-slate-200)]">
             <tr>
               {["Date", "Particulars", "Vch type", "Vch no.", "Debit", "Credit", "Balance"].map((h) => (
                 <th

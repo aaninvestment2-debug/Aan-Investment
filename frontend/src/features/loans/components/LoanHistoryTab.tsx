@@ -6,11 +6,10 @@ import { ErrorState, LoadingState, SuccessState } from "../../../components/ui/S
 import { ApiError } from "../../../lib/api";
 import { formatAccrualMonth, formatCurrency, formatDate } from "../../../lib/format";
 import { FIGURE } from "../../../lib/glossary";
-import { listImports, postImport, previewImport, removeImport } from "../../get-kpi/api";
+import { getImportFileUrl, listImports, postImports, previewImports, removeImport, uploadWorkbook } from "../../get-kpi/api";
 import { ImportPanel } from "../../get-kpi/components/ImportPanel";
 import { KpiLedgerSection } from "../../get-kpi/components/KpiLedgerSection";
-import { parseLedgerWorkbook, type ParsedSheet } from "../../get-kpi/xlsxParser";
-import type { AnalyzedRow, ImportPreview, ImportSheetPayload } from "../../get-kpi/types";
+import type { AnalyzedRow, ImportPreview, ImportSheetPayload, ParsedSheet, UploadedWorkbook } from "../../get-kpi/types";
 import type { Loan } from "../types";
 
 const KIND_LABEL: Record<NonNullable<AnalyzedRow["kind"]>, string> = {
@@ -27,6 +26,20 @@ const KIND_CLASS: Record<NonNullable<AnalyzedRow["kind"]>, string> = {
   JOURNAL_TDS: "text-slate-700",
 };
 
+/** A borrower on the loan — someone a sheet can go to. */
+interface Party {
+  borrowerId: string;
+  name: string;
+}
+
+/** The loan's borrowers, primary first. A loan read without its roster is its own primary. */
+function partiesOf(loan: Loan): Party[] {
+  const roster = [...(loan.borrowers ?? [])].sort((a, b) => (a.role === "PRIMARY" ? -1 : b.role === "PRIMARY" ? 1 : 0));
+  return roster.length > 0
+    ? roster.map((b) => ({ borrowerId: b.borrowerId, name: b.borrowerName }))
+    : [{ borrowerId: loan.borrowerId, name: loan.borrowerName ?? "Borrower" }];
+}
+
 /** Lower-case words of a name, without company suffixes, for matching a sheet heading to a borrower. */
 function nameWords(name: string): string[] {
   return name
@@ -36,49 +49,97 @@ function nameWords(name: string): string[] {
     .filter((w) => w && !["pvt", "private", "ltd", "limited", "llp", "the", "and", "p"].includes(w));
 }
 
-/** How well a sheet's heading names this loan: 2 = borrower name, 1 = only the loan number, 0 = neither. */
-function matchScore(sheet: ParsedSheet, loan: Loan): number {
-  const meta = (sheet.meta ?? "").toLowerCase();
-  const words = nameWords(loan.borrowerName ?? "");
-  const metaWords = new Set(nameWords(meta));
-  if (words.length > 0 && words.every((w) => metaWords.has(w))) return 2;
-  if (loan.loanAccountNumber && meta.includes(loan.loanAccountNumber.toLowerCase())) return 1;
-  return 0;
+/** True when the sheet's heading names this borrower — every word of their name appears in it. */
+function namesBorrower(sheet: ParsedSheet, name: string): boolean {
+  const words = nameWords(name);
+  const metaWords = new Set(nameWords(sheet.meta ?? ""));
+  return words.length > 0 && words.every((w) => metaWords.has(w));
 }
 
-function toPayload(fileName: string, sheet: ParsedSheet): ImportSheetPayload {
+/** Whose sheet this is, when it can be told: the one borrower its heading names, or the only borrower there is. */
+function guessBorrower(sheet: ParsedSheet, parties: Party[]): string {
+  const named = parties.filter((p) => namesBorrower(sheet, p.name));
+  if (named.length === 1) return named[0]!.borrowerId;
+  return parties.length === 1 ? parties[0]!.borrowerId : "";
+}
+
+/** True when the sheet's heading names any borrower on the loan, or the loan's number — likely this loan's. */
+function belongsToLoan(sheet: ParsedSheet, loan: Loan, parties: Party[]): boolean {
+  const meta = (sheet.meta ?? "").toLowerCase();
+  return parties.some((p) => namesBorrower(sheet, p.name)) || (!!loan.loanAccountNumber && meta.includes(loan.loanAccountNumber.toLowerCase()));
+}
+
+/** Sheets in date order — a borrower's years, oldest first — so each opening balance meets the year before. */
+function inDateOrder(sheets: ParsedSheet[]): ParsedSheet[] {
+  return [...sheets].sort((a, b) => (a.firstDate ?? "9999").localeCompare(b.firstDate ?? "9999"));
+}
+
+/** One borrower's sheets as one history: their rows end to end, each row naming its sheet. */
+function toPayload(workbook: UploadedWorkbook, sheets: ParsedSheet[], borrowerId: string): ImportSheetPayload {
   return {
-    fileName,
-    sheetName: sheet.name,
-    meta: sheet.meta,
-    rows: sheet.rows.map(({ id: _id, ...row }) => row),
+    fileName: workbook.fileName,
+    sheetName: sheets.map((s) => s.name).join(", ").slice(0, 255),
+    meta: sheets[0]?.meta ?? null,
+    storagePath: workbook.storagePath,
+    rows: sheets.flatMap((s) => s.rows.map((row) => ({ ...row, sheetName: s.name }))),
+    borrowerId,
   };
 }
 
 /**
  * The loan's history from before it was kept here. Upload the client's
- * ledger workbook, pick the sheet for this loan, check every row against the
- * sheet's own balances, and post it into the ledger. Posted history becomes
- * this loan's ledger entries — the figures on every screen include it — and
- * month-end interest carries on automatically from the month after it.
+ * ledger workbook and tick the sheets to import. Every sheet goes to a
+ * borrower — guessed from the name in its heading, changeable — and a
+ * borrower's sheets are joined in date order (several years of one ledger).
+ * On a joint loan, each borrower's history goes into their own ledger. Every
+ * row is checked against the sheets' own balances, then everything posts
+ * together, or nothing does. The original workbook is kept for download.
  */
 export function LoanHistoryTab({ loan }: { loan: Loan }) {
   const queryClient = useQueryClient();
-  const [fileName, setFileName] = useState("");
-  const [sheets, setSheets] = useState<ParsedSheet[]>([]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const parties = partiesOf(loan);
+  const isJoint = parties.length > 1;
+  const nameOf = (borrowerId: string) => parties.find((p) => p.borrowerId === borrowerId)?.name ?? "Unknown borrower";
+
+  const [workbook, setWorkbook] = useState<UploadedWorkbook | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  /** Sheet name → the borrower it goes to ("" = not chosen yet). */
+  const [assigned, setAssigned] = useState<Record<string, string>>({});
+  const [isUploading, setIsUploading] = useState(false);
   const [posted, setPosted] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const imports = useQuery({ queryKey: ["ledger-imports", loan.id], queryFn: () => listImports(loan.id) });
 
-  const sheet = sheets.find((s) => s.name === chosen) ?? null;
+  const sheets = workbook?.sheets ?? [];
+  const chosenSheets = sheets.filter((s) => selected.includes(s.name));
+  const unassigned = chosenSheets.filter((s) => !assigned[s.name]);
 
+  // One history per borrower: their ticked sheets, oldest first.
+  const groups = parties
+    .map((p) => ({ borrowerId: p.borrowerId, sheets: inDateOrder(chosenSheets.filter((s) => assigned[s.name] === p.borrowerId)) }))
+    .filter((g) => g.sheets.length > 0);
+  const histories = workbook ? groups.map((g) => toPayload(workbook, g.sheets, g.borrowerId)) : [];
+  const ready = !!workbook && chosenSheets.length > 0 && unassigned.length === 0;
+
+  // Keyed by the upload itself (a new storage path per upload), so re-uploading a
+  // corrected file under the same name is checked afresh, never served from cache.
   const preview = useQuery({
-    queryKey: ["ledger-import-preview", loan.id, fileName, chosen],
-    queryFn: () => previewImport(loan.id, toPayload(fileName, sheet!)),
-    enabled: !!sheet,
+    queryKey: ["ledger-import-preview", loan.id, workbook?.storagePath, groups.map((g) => [g.borrowerId, g.sheets.map((s) => s.name)])],
+    queryFn: () => previewImports(loan.id, histories),
+    enabled: ready,
     staleTime: Infinity,
   });
+
+  function toggle(name: string) {
+    setSelected((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
+  }
+
+  function discard() {
+    setWorkbook(null);
+    setSelected([]);
+    setAssigned({});
+  }
 
   /** Everything posting or removing history changes: the ledger, the loan's figures, every list. */
   function refreshAll() {
@@ -97,33 +158,60 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
   }
 
   const post = useMutation({
-    mutationFn: () => postImport(loan.id, toPayload(fileName, sheet!)),
-    onSuccess: (result) => {
-      setPosted(
-        `Posted ${sheet!.name} into the ledger. Its ${result.lockedEntryCount} entries are locked — they keep exactly the figures the sheet stated, and cannot be edited or deleted.` +
-          (result.loanStatus === "CLOSED" ? " The history pays the loan off, so it is now closed." : ""),
-      );
-      setSheets([]);
-      setChosen(null);
+    mutationFn: () => postImports(loan.id, histories),
+    onSuccess: ({ result, pendingChangeRequest }) => {
+      const who = groups.map((g) => nameOf(g.borrowerId)).join(" and ");
+      if (result) {
+        setPosted(
+          `Posted into ${who}'s ledger${groups.length > 1 ? "s" : ""}. ${result.lockedEntryCount} entries are locked — they keep exactly the figures the sheets stated, and cannot be edited or deleted.` +
+            (result.loanStatus === "CLOSED" ? " The history pays the loan off, so it is now closed." : ""),
+        );
+      } else if (pendingChangeRequest) {
+        setPosted(`The history for ${who} has been sent to an admin for approval. It will appear under Posted history once it is approved.`);
+      }
+      discard();
       refreshAll();
     },
   });
 
   const remove = useMutation({
     mutationFn: (importId: string) => removeImport(loan.id, importId),
-    onSuccess: refreshAll,
+    onSuccess: ({ pendingChangeRequest }) => {
+      setPosted(pendingChangeRequest ? "The removal has been sent to an admin for approval. The history stays until it is approved." : null);
+      refreshAll();
+    },
   });
+
+  async function download(importId: string) {
+    setDownloadError(null);
+    try {
+      window.location.assign(await getImportFileUrl(loan.id, importId));
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : "Could not download the file.");
+    }
+  }
 
   async function handleFile(file: File) {
     setPosted(null);
     post.reset();
-    const parsed = await parseLedgerWorkbook(file);
-    setFileName(file.name);
-    setSheets(parsed);
-    // Pre-pick the sheet whose heading names this loan's borrower (or, failing that, its loan number).
-    const best = [...parsed].sort((a, b) => matchScore(b, loan) - matchScore(a, loan))[0]!;
-    setChosen(matchScore(best, loan) > 0 || parsed.length === 1 ? best.name : null);
+    setIsUploading(true);
+    try {
+      const uploaded = await uploadWorkbook(loan.id, file);
+      setWorkbook(uploaded);
+      // Each sheet goes to the borrower its heading names (or the only one there is).
+      setAssigned(Object.fromEntries(uploaded.sheets.map((s) => [s.name, guessBorrower(s, parties)])));
+      // Pre-tick this loan's sheets; a lone sheet is ticked as is.
+      setSelected(
+        uploaded.sheets.length === 1
+          ? [uploaded.sheets[0]!.name]
+          : uploaded.sheets.filter((s) => belongsToLoan(s, loan, parties)).map((s) => s.name),
+      );
+    } finally {
+      setIsUploading(false);
+    }
   }
+
+  const blocked = preview.data?.some((p) => !p.canPost) ?? true;
 
   return (
     <div className="flex flex-col gap-8">
@@ -131,66 +219,117 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Import history</h2>
           <p className="text-sm text-slate-500">
-            Upload the client&apos;s ledger workbook. Every sheet is read; pick the one for {loan.borrowerName}, check it, and post it.
+            Upload the client&apos;s ledger workbook and tick the sheets to import.
+            {isJoint
+              ? " Each sheet goes to the borrower it belongs to — every borrower keeps their own ledger. Several years of the same borrower are joined, oldest first."
+              : " Several years can be posted together, oldest first."}
           </p>
         </div>
 
-        <ImportPanel onImport={handleFile} isImporting={false} />
+        <ImportPanel onImport={handleFile} isImporting={isUploading} />
         {posted && <SuccessState message={posted} />}
 
         {sheets.length > 0 && (
           <div>
-            <h3 className="mb-2 text-sm font-semibold text-slate-900">
-              {sheets.length === 1 ? "Sheet in the file" : `${sheets.length} sheets in the file — which is this loan's?`}
-            </h3>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                {sheets.length === 1 ? "Sheet in the file" : `${sheets.length} sheets in the file (${selected.length} ticked)`}
+              </h3>
+              {sheets.length > 1 && (
+                <div className="flex gap-2">
+                  <Button variant="ghost" onClick={() => setSelected(sheets.map((s) => s.name))}>
+                    Select all
+                  </Button>
+                  <Button variant="ghost" onClick={() => setSelected([])} disabled={selected.length === 0}>
+                    Clear
+                  </Button>
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {sheets.map((s) => {
-                const isChosen = s.name === chosen;
-                const score = matchScore(s, loan);
+                const isChosen = selected.includes(s.name);
+                const to = assigned[s.name] ?? "";
+                const named = !!to && namesBorrower(s, nameOf(to));
                 return (
-                  <button
+                  <div
                     key={s.name}
-                    type="button"
-                    onClick={() => setChosen(s.name)}
-                    className={`rounded-lg border bg-white p-4 text-left transition-colors ${
-                      isChosen ? "border-accent ring-2 ring-accent/30" : "border-slate-200 hover:border-slate-400"
+                    className={`rounded-lg border bg-white p-4 transition-colors ${
+                      isChosen ? "border-accent ring-2 ring-accent/30" : "border-slate-200"
                     }`}
                   >
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="font-semibold text-slate-900">{s.name}</span>
-                      <span className="text-xs text-slate-500">{s.rows.length} rows</span>
-                    </div>
+                    <label className="flex cursor-pointer items-baseline justify-between gap-3">
+                      <span className="flex items-center gap-2 font-semibold text-slate-900">
+                        <input type="checkbox" className="h-4 w-4" checked={isChosen} onChange={() => toggle(s.name)} />
+                        {s.name}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {s.firstDate ? `from ${formatDate(s.firstDate)} · ` : ""}
+                        {s.rows.length} rows
+                      </span>
+                    </label>
                     <p className="mt-1 line-clamp-3 text-sm text-slate-600">{s.meta ?? "No heading above the columns."}</p>
-                    {score === 2 && <p className="mt-2 text-xs font-medium text-cr">Names {loan.borrowerName}</p>}
-                    {score === 1 && (
-                      <p className="mt-2 text-xs font-medium text-amber-700">
-                        Mentions {loan.loanAccountNumber}, but not this borrower by name — check before posting
-                      </p>
+                    {isJoint && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-medium text-slate-700">Goes to</span>
+                        <select
+                          className="rounded border border-slate-300 px-2 py-1 text-sm"
+                          value={to}
+                          onChange={(e) => setAssigned((cur) => ({ ...cur, [s.name]: e.target.value }))}
+                        >
+                          <option value="">Choose a borrower…</option>
+                          {parties.map((p) => (
+                            <option key={p.borrowerId} value={p.borrowerId}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        {to && named && <span className="font-medium text-cr">✓ matched by name</span>}
+                        {to && !named && <span className="font-medium text-amber-700">Heading doesn&apos;t name them — check</span>}
+                      </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
         )}
 
-        {sheet && preview.isLoading && <LoadingState label="Checking every row against the sheet..." />}
-        {sheet && preview.isError && (
-          <ErrorState message={preview.error instanceof ApiError ? preview.error.message : "Could not check the sheet."} />
+        {workbook && sheets.length > 1 && chosenSheets.length === 0 && (
+          <p className="text-sm text-slate-500">Tick at least one sheet to check it.</p>
         )}
-        {sheet && preview.data && (
-          <PreviewPanel
-            preview={preview.data}
-            sheetName={sheet.name}
-            loanNumber={loan.loanAccountNumber}
-            isPosting={post.isPending}
-            onPost={() => post.mutate()}
-            onDiscard={() => {
-              setSheets([]);
-              setChosen(null);
-            }}
-            postError={post.isError ? (post.error instanceof Error ? post.error.message : "Could not post the sheet.") : null}
-          />
+        {unassigned.length > 0 && (
+          <p className="text-sm font-medium text-amber-700">
+            Choose who {unassigned.map((s) => s.name).join(", ")} belong{unassigned.length === 1 ? "s" : ""} to.
+          </p>
+        )}
+        {ready && preview.isLoading && <LoadingState label="Checking every row against the sheets..." />}
+        {ready && preview.isError && (
+          <ErrorState message={preview.error instanceof ApiError ? preview.error.message : "Could not check the sheets."} />
+        )}
+        {ready && preview.data && (
+          <div className="flex flex-col gap-8">
+            {preview.data.map((p, i) => (
+              <PreviewPanel
+                key={p.borrowerId}
+                preview={p}
+                title={`${nameOf(p.borrowerId)} — ${groups[i]?.sheets.map((s) => s.name).join(" + ") ?? ""}`}
+              />
+            ))}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => post.mutate()} disabled={blocked || post.isPending}>
+                {post.isPending
+                  ? "Posting…"
+                  : groups.length > 1
+                    ? `Post ${groups.length} histories to ${loan.loanAccountNumber}`
+                    : `Post to ${loan.loanAccountNumber}'s ledger`}
+              </Button>
+              <Button variant="ghost" onClick={discard} disabled={post.isPending}>
+                Discard
+              </Button>
+            </div>
+            {post.isError && <ErrorState message={post.error instanceof Error ? post.error.message : "Could not post the sheets."} />}
+          </div>
         )}
       </section>
 
@@ -207,11 +346,17 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
             <ErrorState message={remove.error instanceof Error ? remove.error.message : "Could not remove the import."} />
           </div>
         )}
+        {downloadError && (
+          <div className="mb-3">
+            <ErrorState message={downloadError} />
+          </div>
+        )}
         <div className="flex flex-col gap-3">
           {imports.data?.map((imp) => (
             <div key={imp.id} className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-5 py-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+                  {isJoint && imp.borrowerName && <span>{imp.borrowerName} ·</span>}
                   {formatDate(imp.firstEntryDate)} to {formatDate(imp.lastEntryDate)}
                   <span
                     className="inline-flex items-center rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700"
@@ -232,22 +377,29 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
                   {imp.importedByName ? ` by ${imp.importedByName}` : ""}.
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                className="text-dr"
-                disabled={remove.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Remove this history (${imp.rowCount} rows)? Every ledger entry it posted is taken out, and the loan's figures are recalculated.`,
-                    )
-                  ) {
-                    remove.mutate(imp.id);
-                  }
-                }}
-              >
-                Remove
-              </Button>
+              <div className="flex gap-2">
+                {imp.hasFile && (
+                  <Button variant="ghost" onClick={() => void download(imp.id)}>
+                    Download original
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  className="text-dr"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Remove this history (${imp.rowCount} rows)? Every ledger entry it posted is taken out, and the loan's figures are recalculated.`,
+                      )
+                    ) {
+                      remove.mutate(imp.id);
+                    }
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
             </div>
           ))}
         </div>
@@ -264,28 +416,14 @@ function nextMonth(month: string): string {
   return m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`;
 }
 
-function PreviewPanel({
-  preview,
-  sheetName,
-  loanNumber,
-  isPosting,
-  onPost,
-  onDiscard,
-  postError,
-}: {
-  preview: ImportPreview;
-  sheetName: string;
-  loanNumber: string;
-  isPosting: boolean;
-  onPost: () => void;
-  onDiscard: () => void;
-  postError: string | null;
-}) {
+/** One borrower's history as it would post: its figures, anything stopping it, and every row. */
+function PreviewPanel({ preview, title }: { preview: ImportPreview; title: string }) {
   const closing = preview.closingBalance;
   const blocked = preview.problems.length + preview.conflicts.length + preview.duplicates.length;
 
   return (
     <div className="flex flex-col gap-4">
+      <h3 className="text-base font-semibold text-slate-900">{title}</h3>
       <MoneyStrip
         figures={[
           {
@@ -304,12 +442,10 @@ function PreviewPanel({
       />
 
       {blocked === 0 ? (
-        <SuccessState
-          message={`Every row reads, and every balance matches the sheet. ${sheetName} can be posted to ${loanNumber}. Its entries will be locked once posted.`}
-        />
+        <SuccessState message="Every row reads, and every balance matches the sheet. Its entries will be locked once posted." />
       ) : (
         <div className="rounded-lg border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-900">
-          <p className="font-semibold">This sheet cannot be posted yet.</p>
+          <p className="font-semibold">This history cannot be posted yet.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {preview.problems.map((p) => (
               <li key={`p${p.index}`}>{p.index >= 0 ? `Row ${p.index + 1}: ${p.message}` : p.message}</li>
@@ -324,19 +460,10 @@ function PreviewPanel({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={onPost} disabled={blocked > 0 || isPosting}>
-          {isPosting ? "Posting…" : `Post to ${loanNumber}'s ledger`}
-        </Button>
-        <Button variant="ghost" onClick={onDiscard} disabled={isPosting}>
-          Discard
-        </Button>
-      </div>
-      {postError && <ErrorState message={postError} />}
-
-      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+      {/* About 8 rows tall; the rest scroll inside the box, under a header that stays put. */}
+      <div className="max-h-[22rem] overflow-auto rounded-lg border border-slate-200 bg-white">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
-          <thead className="bg-slate-50">
+          <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_var(--color-slate-200)]">
             <tr className="text-xs font-semibold text-slate-600">
               <th className="px-4 py-2.5 text-left">Date</th>
               <th className="px-4 py-2.5 text-left">Particulars</th>
@@ -358,8 +485,12 @@ function PreviewPanel({
                 <td className="whitespace-nowrap px-4 py-2 text-slate-500">
                   {r.sourceVchType} {r.sourceVchNo}
                 </td>
-                <td className={`whitespace-nowrap px-4 py-2 font-medium ${r.kind ? KIND_CLASS[r.kind] : "text-red-700"}`}>
-                  {r.kind ? KIND_LABEL[r.kind] : "Cannot post"}
+                <td
+                  className={`whitespace-nowrap px-4 py-2 font-medium ${
+                    r.kind ? KIND_CLASS[r.kind] : r.problem ? "text-red-700" : "text-slate-500"
+                  }`}
+                >
+                  {r.kind ? KIND_LABEL[r.kind] : r.problem ? "Cannot post" : "Opening balance — matches"}
                 </td>
                 <td className="whitespace-nowrap px-4 py-2 text-right text-slate-900">{r.amount !== null ? formatCurrency(r.amount, 2) : "—"}</td>
                 <td className="whitespace-nowrap px-4 py-2 text-right text-slate-700">

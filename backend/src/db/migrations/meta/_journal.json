@@ -50,6 +50,13 @@
       "when": 1797261995986,
       "tag": "0006_joint_borrowers",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797350771902,
+      "tag": "0007_ledger_import_file_and_borrower",
+      "breakpoints": true
     }
   ]
 }

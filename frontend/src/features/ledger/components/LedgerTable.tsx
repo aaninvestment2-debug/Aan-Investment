@@ -205,9 +205,11 @@ function PostedTable({
   nameOf?: (borrowerId: string) => string;
 }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-300">
+    // About 20 single-line rows tall (never taller than most of the screen); the
+    // rest scroll inside the box, under a header that stays put.
+    <div className="max-h-[min(54rem,80vh)] overflow-auto rounded-lg border border-slate-300">
       <table className="min-w-full divide-y divide-slate-300 text-sm">
-        <thead className="bg-slate-50">
+        <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_var(--color-slate-300)]">
           <tr>
             {["Date", ...(nameOf ? ["Borrower"] : []), "Particulars", "Vch Type", "Vch No.", "Debit", "Credit", "Balance", "Balance Bifurcation"].map(
               (h) => (
