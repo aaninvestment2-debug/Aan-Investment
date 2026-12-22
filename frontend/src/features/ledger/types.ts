@@ -208,10 +208,16 @@ export interface UpdateEntryInput {
 export type DpdClassification = "STD" | "SMA-0" | "SMA-1" | "SMA-2" | "NPA";
 
 export interface DpdMonth {
-  /** Days past due as at this month's end (as at today, for the month in progress). Part-payments count proportionally. */
+  /**
+   * The highest days past due reached on any day of this month - the Maximum
+   * DPD. Interest due 30 June and paid 4 July reads 0 for June and 4 for
+   * July. Part-payments count proportionally.
+   */
   dpd: number;
   classification: DpdClassification;
-  /** Balance: net interest already past due by then and still not received, in rupees. */
+  /** The day in the month the DPD peaked, or null when nothing was past due in it. */
+  peakDate: string | null;
+  /** Balance: net interest still unpaid at the month's close (at today, for the month in progress), in rupees. */
   amountOverdue: number;
   /** The month still in progress - its figure is still moving. */
   isCurrentMonth: boolean;
@@ -229,12 +235,15 @@ export interface DpdGrid {
   borrowerId?: string | null;
   /** One row per year from the loan's first ledger entry to its maturity. Empty when the ledger is. */
   years: DpdYearRow[];
+  /** The month in progress - the same cell the grid shows for it, not a separate live figure. */
   current: {
     dpd: number;
     classification: DpdClassification;
+    peakDate: string | null;
     amountOverdue: number;
     oldestOverdueDueDate: string | null;
   } | null;
+  /** The worst DPD any month on the grid ever reached. */
   worstDpd: number;
 }
 

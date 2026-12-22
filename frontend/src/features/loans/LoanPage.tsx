@@ -100,7 +100,11 @@ function loanFigures(loan: Loan): MoneyFigure[] {
       label: FIGURE.overdue,
       value: formatCurrency(s.amountOverdue),
       tone: isOverdue ? "alert" : "muted",
-      note: isOverdue ? `${s.dpd} days past due` : "Nothing overdue",
+      note: isOverdue
+        ? `${s.dpd} days past due`
+        : s.dpd > 0
+          ? `Cleared — ran ${s.dpd} days late this month`
+          : "Nothing overdue",
     },
   ];
 }

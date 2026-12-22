@@ -1,7 +1,7 @@
 import type { LedgerEntryRow } from "./ledger.repository";
 import type { BalanceBifurcation } from "./ledger.types";
 import { allocateLedger } from "./allocation";
-import { computeDpdAsOf, type LoanClassification } from "./dpd";
+import { computeDpdAsOf, computeMaxDpd, type LoanClassification } from "./dpd";
 
 /**
  * LOAN SNAPSHOT — every figure about a loan's money, as at one date, read
@@ -14,7 +14,9 @@ import { computeDpdAsOf, type LoanClassification } from "./dpd";
  *
  * Pure — no database access. It adds no arithmetic of its own: the split of
  * the balance comes from the receipt appropriation (allocation.ts) and the
- * DPD from dpd.ts, exactly as the Ledger page shows them.
+ * DPD from dpd.ts, exactly as the Ledger page shows them. The DPD reported
+ * is the Maximum DPD of the month containing `asOf`, which is the cell the
+ * DPD History grid shows for that month.
  */
 
 export interface LoanSnapshot {
@@ -34,10 +36,19 @@ export interface LoanSnapshot {
   /** The ledger's running balance after its last entry on or before `asOf`. */
   closingBalance: number;
 
-  /** Unpaid interest that has already fallen due before `asOf`. */
+  /** Unpaid interest that has already fallen due before `asOf`, in rupees. */
   amountOverdue: number;
+  /**
+   * The highest DPD the ledger reached on any day of the month containing
+   * `asOf` — the Maximum DPD, the same figure the DPD History grid shows for
+   * that month, so no screen can report a different one. Interest due on
+   * 30 June and paid on 4 July leaves this at 4 for July, even though
+   * nothing is overdue any more; `amountOverdue` is what says so.
+   */
   dpd: number;
+  /** The bucket that Maximum DPD falls in: STD, SMA-0, SMA-1, SMA-2 or NPA. */
   classification: LoanClassification;
+  /** The oldest obligation still unpaid as at `asOf`. */
   oldestOverdueDueDate: string | null;
   /**
    * When money next falls due: the oldest month's interest still unpaid,
@@ -104,7 +115,12 @@ function nextMonthEndOf(isoDate: string): string {
 export function computeLoanSnapshot(entries: LedgerEntryRow[], asOf: string): LoanSnapshot {
   const upTo = entries.filter((e) => e.entryDate <= asOf);
   const allocation = allocateLedger(upTo);
+
+  // Money as at asOf; days as the highest the month has reached. Reporting
+  // the month's maximum is what keeps this equal to the DPD History grid's
+  // cell for the same month — there is one DPD figure, not two.
   const dpd = computeDpdAsOf(upTo, asOf);
+  const peak = computeMaxDpd(upTo, `${asOf.slice(0, 7)}-01`, asOf);
 
   let closingBalance = 0;
   let totalDisbursed = 0;
@@ -164,8 +180,8 @@ export function computeLoanSnapshot(entries: LedgerEntryRow[], asOf: string): Lo
     totalPayable: partsTotal,
     closingBalance,
     amountOverdue: dpd.amountOverdue,
-    dpd: dpd.dpdDays,
-    classification: dpd.classification,
+    dpd: peak.dpdDays,
+    classification: peak.classification,
     oldestOverdueDueDate: dpd.oldestOverdueDueDate,
     nextDueDate,
     totalDisbursed: round2(totalDisbursed),

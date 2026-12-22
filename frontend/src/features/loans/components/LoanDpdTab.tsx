@@ -7,6 +7,9 @@ import { BorrowerScopeSelect, useBorrowerScope } from "../../loan-borrowers/comp
 /**
  * Days past due for every month of the loan's life, read off its ledger.
  *
+ * Each month shows the highest DPD it reached, not its position at month end,
+ * so interest paid four days late still reads 4 once it is settled.
+ *
  * On a joint loan each borrower is measured on their own: their own interest
  * obligations, their own receipts against them. One borrower paying does not
  * make another current, and a part payment reduces what is owed without

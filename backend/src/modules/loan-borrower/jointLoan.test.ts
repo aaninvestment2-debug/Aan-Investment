@@ -714,11 +714,17 @@ describe("DPD measured per borrower", () => {
         });
     });
 
-    it("finds the borrower who has paid up current", async () => {
+    it("finds the borrower who has paid up, and still records how late they were", async () => {
         const grid = await getDpdGrid(loanId, borrowerA);
-        expect(grid.current!.dpd).toBe(0);
-        expect(grid.current!.classification).toBe("STD");
+        // A owes nothing: the rupees say so, as at today.
         expect(grid.current!.amountOverdue).toBe(0);
+        // But A settled January to May on 1 June, 122 days after the oldest of
+        // them fell due, and June is measured at its maximum — so the days it
+        // ran late survive the payment that cleared them. This is the whole
+        // point of Maximum DPD: paying late is not the same as paying on time.
+        expect(grid.current!.dpd).toBe(122);
+        expect(grid.current!.peakDate).toBe("2024-06-01");
+        expect(grid.current!.classification).toBe("NPA");
     });
 
     it("measures a part-paying borrower on what is still unpaid", async () => {
@@ -742,8 +748,14 @@ describe("DPD measured per borrower", () => {
     it("keeps one borrower's DPD independent of another's", async () => {
         const a = await getDpdGrid(loanId, borrowerA);
         const c = await getDpdGrid(loanId, borrowerC);
-        expect(a.current!.dpd).toBe(0);
-        expect(c.current!.dpd).toBeGreaterThan(0);
+        // A stopped the clock on 1 June by paying; C never paid, so C's count
+        // has gone on climbing to today and is the higher of the two.
+        expect(a.current!.peakDate).toBe("2024-06-01");
+        expect(c.current!.peakDate).toBe(AS_OF);
+        expect(c.current!.dpd).toBeGreaterThan(a.current!.dpd);
+        // And only C still owes anything.
+        expect(a.current!.amountOverdue).toBe(0);
+        expect(c.current!.amountOverdue).toBeGreaterThan(0);
     });
 
     it("still reports a consolidated DPD for the loan", async () => {
@@ -763,11 +775,12 @@ describe("DPD measured per borrower", () => {
         expect(sum).toBeCloseTo(loanGrid.current!.amountOverdue, 2);
     });
 
-    it("keeps each month's historical cell measured at its own month-end", async () => {
+    it("keeps each month's historical cell measured within that month alone", async () => {
         const grid = await getDpdGrid(loanId, borrowerC);
         const year = grid.years.find((y) => y.year === 2024)!;
-        // February (index 1) is measured as at 29-Feb-2024, so a June receipt
-        // cannot make it look current — and C's was unpaid then either way.
+        // February (index 1) is the highest DPD reached in February, measured
+        // from the entries dated before each of its days, so a June receipt
+        // can never reach back into it — and C's was unpaid then either way.
         expect(year.months[1]).not.toBeNull();
         expect(year.months[1]!.isCurrentMonth).toBe(false);
     });
