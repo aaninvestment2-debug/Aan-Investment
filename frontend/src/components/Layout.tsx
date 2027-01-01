@@ -22,7 +22,10 @@ const ADMIN_NAV_ITEMS = [
   { to: "/admin/audit-log", label: "Audit Log" },
 ];
 
-const EMPLOYEE_NAV_ITEMS = [{ to: "/my-approvals", label: "My Approvals" }];
+const EMPLOYEE_NAV_ITEMS = [
+  { to: "/admin/approvals", label: "Approvals" },
+  { to: "/my-approvals", label: "My Approvals" },
+];
 
 export function Layout() {
   const { user, logout } = useAuth();

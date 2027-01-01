@@ -19,6 +19,12 @@ export function BalanceBifurcationCell({ bifurcation }: { bifurcation: BalanceBi
     for (const m of bifurcation.interest) {
       lines.push({ key: m.month, label: formatAccrualMonth(m.month), amount: m.amount });
     }
+    // Held money comes off the parts above, so it is shown with a minus.
+    const approved = Math.round((bifurcation.advance - bifurcation.advancePending) * 100) / 100;
+    if (approved > 0) lines.push({ key: "advance", label: "Advance interest", amount: -approved });
+    if (bifurcation.advancePending > 0) {
+      lines.push({ key: "pending", label: "Pending approval", amount: -bifurcation.advancePending });
+    }
   }
 
   if (lines.length === 0) return <div className="px-4 py-2.5 text-slate-400">—</div>;

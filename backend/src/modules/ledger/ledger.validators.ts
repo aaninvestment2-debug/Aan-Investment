@@ -18,6 +18,12 @@ export const createEntrySchema = z.object({
   narration: z.string().optional(),
 });
 
+/** What is approved for one entry's left-over money. The two must add up to it. */
+export const splitSchema = z.object({
+  principalAmount: z.coerce.number().nonnegative(),
+  advanceAmount: z.coerce.number().nonnegative(),
+});
+
 /**
  * An edit to a hand-recorded Payment/Receipt. Every field is optional — the
  * ones sent are the ones that change — but a request that sends none is

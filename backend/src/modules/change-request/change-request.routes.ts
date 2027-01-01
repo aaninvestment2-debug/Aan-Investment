@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { validate } from "../../middleware/validate";
 import { authenticate } from "../auth/auth.middleware";
-import { authorize } from "../auth/authorize.middleware";
 import {
     allFiltersBodySchema,
     bulkIdsBodySchema,
@@ -13,22 +12,24 @@ import * as controller from "./change-request.controller";
 
 /**
  * changeRequestRouter — mounted at /change-requests.
- *  GET  /                      admin — pending change requests (+filters)
+ *  GET  /                      any authenticated user — pending requests; non-admins see ledger ones only
  *  GET  /mine                  any authenticated user — their own requests
  *  GET  /pending-loan-ids       any authenticated user — loan ids with something pending (badge)
- *  POST /:id/approve           admin
- *  POST /:id/reject            admin
- *  POST /bulk-approve          admin — body { ids, notes? }
- *  POST /bulk-reject           admin — body { ids, notes? }
- *  POST /approve-all           admin — body { entityType?, loanId?, notes? }
- *  POST /reject-all            admin — body { entityType?, loanId?, notes? }
+ *  POST /:id/approve
+ *  POST /:id/reject
+ *  POST /bulk-approve          body { ids, notes? }
+ *  POST /bulk-reject           body { ids, notes? }
+ *  POST /approve-all           body { entityType?, loanId?, notes? }
+ *  POST /reject-all            body { entityType?, loanId?, notes? }
+ *
+ * Who may review each request is decided per request in the service: an admin
+ * any of them, every other user only those that change principal.
  */
 export const changeRequestRouter = Router();
 
 changeRequestRouter.get(
     "/",
     authenticate,
-    authorize("change-request:review"),
     validate({ query: listChangeRequestsQuerySchema }),
     controller.listPending,
 );
@@ -49,7 +50,6 @@ changeRequestRouter.get(
 changeRequestRouter.post(
     "/bulk-approve",
     authenticate,
-    authorize("change-request:review"),
     validate({ body: bulkIdsBodySchema }),
     controller.bulkApprove,
 );
@@ -57,7 +57,6 @@ changeRequestRouter.post(
 changeRequestRouter.post(
     "/bulk-reject",
     authenticate,
-    authorize("change-request:review"),
     validate({ body: bulkIdsBodySchema }),
     controller.bulkReject,
 );
@@ -65,7 +64,6 @@ changeRequestRouter.post(
 changeRequestRouter.post(
     "/approve-all",
     authenticate,
-    authorize("change-request:review"),
     validate({ body: allFiltersBodySchema }),
     controller.approveAll,
 );
@@ -73,7 +71,6 @@ changeRequestRouter.post(
 changeRequestRouter.post(
     "/reject-all",
     authenticate,
-    authorize("change-request:review"),
     validate({ body: allFiltersBodySchema }),
     controller.rejectAll,
 );
@@ -81,7 +78,6 @@ changeRequestRouter.post(
 changeRequestRouter.post(
     "/:id/approve",
     authenticate,
-    authorize("change-request:review"),
     validate({ params: changeRequestIdParamSchema, body: reviewBodySchema }),
     controller.approve,
 );
@@ -89,7 +85,6 @@ changeRequestRouter.post(
 changeRequestRouter.post(
     "/:id/reject",
     authenticate,
-    authorize("change-request:review"),
     validate({ params: changeRequestIdParamSchema, body: reviewBodySchema }),
     controller.reject,
 );

@@ -8,6 +8,7 @@ import {
   requestUpdateLedgerEntry,
 } from "./ledger.service";
 import { getDpdGrid } from "./dpd.service";
+import { listPendingSplits, saveSplit } from "./split.service";
 import { notifyPaymentReceipt } from "../notifications/services/event-notifications";
 import type { EntryPatch } from "./entryRules";
 
@@ -45,6 +46,25 @@ export const createEntry: RequestHandler = async (req, res, next) => {
     }
 
     res.status(201).json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getPendingSplits: RequestHandler = async (_req, res, next) => {
+  try {
+    res.json({ success: true, data: await listPendingSplits() });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const approveSplit: RequestHandler = async (req, res, next) => {
+  try {
+    const { loanId, entryId } = req.valid!.params as { loanId: string; entryId: string };
+    const body = req.valid!.body as { principalAmount: number; advanceAmount: number };
+    await saveSplit({ loanId, entryId, ...body }, actorFrom(req));
+    res.json({ success: true, data: null });
   } catch (err) {
     next(err);
   }

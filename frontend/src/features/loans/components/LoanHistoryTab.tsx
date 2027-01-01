@@ -98,10 +98,12 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
 
   const post = useMutation({
     mutationFn: () => postImport(loan.id, toPayload(fileName, sheet!)),
-    onSuccess: (result) => {
+    onSuccess: ({ result }) => {
       setPosted(
-        `Posted ${sheet!.name} into the ledger. Its ${result.lockedEntryCount} entries are locked — they keep exactly the figures the sheet stated, and cannot be edited or deleted.` +
-          (result.loanStatus === "CLOSED" ? " The history pays the loan off, so it is now closed." : ""),
+        result
+          ? `Posted ${sheet!.name} into the ledger. Its ${result.lockedEntryCount} entries are locked — they keep exactly the figures the sheet stated, and cannot be edited or deleted.` +
+              (result.loanStatus === "CLOSED" ? " The history pays the loan off, so it is now closed." : "")
+          : `${sheet!.name} has been sent for approval. It is posted once approved.`,
       );
       setSheets([]);
       setChosen(null);
@@ -111,7 +113,10 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
 
   const remove = useMutation({
     mutationFn: (importId: string) => removeImport(loan.id, importId),
-    onSuccess: refreshAll,
+    onSuccess: (outcome) => {
+      setPosted(outcome.pendingChangeRequest ? "Removing this history has been sent for approval." : null);
+      refreshAll();
+    },
   });
 
   async function handleFile(file: File) {

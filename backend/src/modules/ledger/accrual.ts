@@ -188,7 +188,7 @@ export function computeInterestAccrual(
      Read through the one appropriation walk the Ledger page, the DPD grid
      and the loan snapshot all read, so none of these figures can disagree
      with what those screens show. */
-  const { obligations } = allocateLedger(upTo);
+  const { obligations, advanceChanges, closing } = allocateLedger(upTo);
 
   let postedInterest = 0;
   let postedTds = 0;
@@ -209,7 +209,13 @@ export function computeInterestAccrual(
      method at its own configuration. A month that has elapsed but is not
      posted is simulated into the balance afterwards, so the month that
      follows it accrues on the balance it will really accrue on. */
-  const events = toBalanceEvents(upTo);
+  // Advance interest is not a repayment, so interest still runs on the
+  // balance without it.
+  const events = [
+    ...toBalanceEvents(upTo),
+    ...advanceChanges.map((c) => ({ date: parseIsoDate(c.date), delta: c.delta })),
+  ];
+  let advanceLeft = closing.advance;
   const simulated: LedgerBalanceEvent[] = [];
   const unpostedMonths: UnpostedAccrualMonth[] = [];
   let unpostedInterest = 0;
@@ -250,7 +256,14 @@ export function computeInterestAccrual(
     // Dated where its journal would post — the month's own end — so it
     // reaches every day of every later month and no day of this one.
     const postingDate = parseIsoDate(period.monthEnd);
-    simulated.push({ date: postingDate, delta: interestAmount }, { date: postingDate, delta: -tdsAmount });
+    // Any advance held would pay this month as it posts, so it does not compound.
+    const advanceUsed = round2(Math.max(Math.min(advanceLeft, interestAmount - tdsAmount), 0));
+    advanceLeft = round2(advanceLeft - advanceUsed);
+    simulated.push(
+      { date: postingDate, delta: interestAmount },
+      { date: postingDate, delta: -tdsAmount },
+      { date: postingDate, delta: -advanceUsed },
+    );
   }
 
   const openPeriod = unpostedMonths[unpostedMonths.length - 1] ?? null;

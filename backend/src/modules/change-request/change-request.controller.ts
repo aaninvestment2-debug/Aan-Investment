@@ -6,7 +6,7 @@ import type { ListChangeRequestsFilters } from "./change-request.types";
 export const listPending: RequestHandler = async (req, res, next) => {
     try {
         const query = req.valid!.query as ListChangeRequestsFilters;
-        const rows = await service.listPendingForAdmin(query);
+        const rows = await service.listPendingForAdmin(query, actorFrom(req));
         res.json({ success: true, data: rows });
     } catch (err) {
         next(err);

@@ -52,12 +52,37 @@ export interface BalanceBifurcation {
   principal: number;
   /** Oldest first; fully-paid months are left out. `month` is the first of the accrual month, YYYY-MM-DD. */
   interest: Array<{ month: string; amount: number }>;
+  /** Advance interest held, which comes off the parts above. */
+  advance: number;
+  /** The part of `advance` nobody has approved yet. */
+  advancePending: number;
+}
+
+/** What a recorded, edited or removed entry came to: done, or waiting for approval. */
+export interface LedgerWriteResult {
+  pendingChangeRequest: { id: string } | null;
+}
+
+/** An entry whose left-over money nobody has approved yet. */
+export interface PendingSplit {
+  loanId: string;
+  loanAccountNumber: string;
+  borrowerName: string;
+  entryId: string;
+  vchNo: string;
+  entryDate: string;
+  amount: number;
 }
 
 export interface ReceiptAllocation {
   /** `cleared` is true when this receipt finished paying off the month. */
   interest: Array<{ month: string; amount: number; cleared: boolean }>;
+  /** Approved as principal repayment. */
   principal: number;
+  /** Held as advance interest. */
+  advance: number;
+  /** Where the money left over stands. Null when nothing was left over. */
+  approval: "PENDING" | "APPROVED" | null;
 }
 
 /**
@@ -151,7 +176,9 @@ export interface LoanSnapshot {
   principalOutstanding: number;
   /** Interest posted (net of TDS) and not yet received. */
   interestOutstanding: number;
-  /** Principal plus unpaid interest - always equals the ledger balance. */
+  /** Advance interest held, approved or awaiting approval. */
+  advanceHeld: number;
+  /** Principal plus unpaid interest less advance held - always equals the ledger balance. */
   totalPayable: number;
   closingBalance: number;
   amountOverdue: number;

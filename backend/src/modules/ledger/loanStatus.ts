@@ -34,8 +34,12 @@ export async function syncLoanStatusWithLedger(loanId: string): Promise<string |
   const snapshot = computeLoanSnapshot(entries, today);
   const hasScheduled = entries.some((e) => e.entryDate > today);
 
+  // Advance interest still held means principal is still shown as owed.
   const settled =
-    snapshot.totalDisbursed > 0 && Math.abs(snapshot.closingBalance) <= SETTLED_TOLERANCE && !hasScheduled;
+    snapshot.totalDisbursed > 0 &&
+    Math.abs(snapshot.closingBalance) <= SETTLED_TOLERANCE &&
+    snapshot.advanceHeld <= SETTLED_TOLERANCE &&
+    !hasScheduled;
 
   if (settled && status !== "CLOSED") {
     await setLoanStatus(loanId, "CLOSED");

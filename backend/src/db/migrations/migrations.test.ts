@@ -117,17 +117,46 @@ describe("0003_ledger_entry_locking_and_audit_logs", () => {
   /**
    * That the project's own migrator applies all four files to an empty
    * database is covered by modules/ledger/ledgerLocking.test.ts, which starts
-   * every run from `migrateTestDb()`. What matters here is that 0003 is the
-   * last entry in the journal the migrator reads, so `npm run db:migrate`
+   * every run from `migrateTestDb()`. What matters here is that 0003 holds its
+   * own place in the journal the migrator reads, so `npm run db:migrate`
    * picks it up in order.
    */
-  it("is the last migration in the journal", async () => {
+  it("is in its place in the journal", async () => {
     const journal = JSON.parse(await readFile("src/db/migrations/meta/_journal.json", "utf8")) as {
       entries: Array<{ idx: number; tag: string }>;
     };
-    const last = journal.entries[journal.entries.length - 1]!;
+    const entry = journal.entries[3]!;
 
-    expect(last.tag).toBe("0003_ledger_entry_locking_and_audit_logs");
-    expect(last.idx).toBe(3);
+    expect(entry.tag).toBe("0003_ledger_entry_locking_and_audit_logs");
+    expect(entry.idx).toBe(3);
+  });
+});
+
+/** 0005 adds the approvals table to a database in use, and its undo script takes only that away. */
+describe("0005_receipt_splits", () => {
+  const ledger = `SELECT id, vch_no, debit, credit, locked_at FROM ledger_entries ORDER BY vch_no`;
+  const tableExists = `SELECT to_regclass('receipt_splits') IS NOT NULL AS found`;
+  let before: unknown[];
+
+  beforeAll(async () => {
+    await applyMigrationFiles(["0004_small_gauntlet"]);
+    before = await rows(ledger);
+    await applyMigrationFiles(["0005_receipt_splits"]);
+  });
+
+  it("adds the table and leaves every ledger entry as it was", async () => {
+    expect(await rows(tableExists)).toEqual([{ found: true }]);
+    expect(await rows(ledger)).toEqual(before);
+  });
+
+  it("is undone by its script, again leaving the ledger alone", async () => {
+    await testClient.exec(`
+      CREATE SCHEMA IF NOT EXISTS drizzle;
+      CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id serial, hash text, created_at bigint);
+    `);
+    await testClient.exec(await readFile("src/db/rollback/0005_undo.sql", "utf8"));
+
+    expect(await rows(tableExists)).toEqual([{ found: false }]);
+    expect(await rows(ledger)).toEqual(before);
   });
 });

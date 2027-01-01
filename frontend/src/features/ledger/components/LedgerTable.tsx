@@ -9,6 +9,8 @@ import { BalanceBifurcationCell } from "./BalanceBifurcation";
 interface RowActions {
   onEdit: (entry: LedgerEntry) => void;
   onDelete: (entry: LedgerEntry) => void;
+  /** Say what the money left over on a row was. Open to every user, locked rows included. */
+  onApprove: (entry: LedgerEntry) => void;
   /** The row whose edit form is open. */
   editingId?: string | null;
   /** The row being removed right now. */
@@ -58,7 +60,13 @@ function ReceiptAllocationDetails({ allocation }: { allocation: ReceiptAllocatio
           <span className="tabular-nums">{formatCurrency(allocation.principal, 2)}</span>
         </span>
       )}
-      {allocation.interest.length === 0 && allocation.principal === 0 && <span>Nothing — zero amount.</span>}
+      {allocation.advance > 0 && (
+        <span className="flex justify-between gap-4">
+          <span>Advance interest{allocation.approval === "PENDING" ? " (pending approval)" : ""}</span>
+          <span className="tabular-nums">{formatCurrency(allocation.advance, 2)}</span>
+        </span>
+      )}
+      {allocation.interest.length === 0 && allocation.approval === null && <span>Nothing — zero amount.</span>}
     </>
   );
 }
@@ -201,6 +209,17 @@ function PostedTable({ entries, actions }: { entries: LedgerEntry[]; actions?: R
                   <InfoPopover label="How this receipt was applied">
                     <ReceiptAllocationDetails allocation={row.allocation} />
                   </InfoPopover>
+                )}
+                {actions && row.allocation?.approval && (
+                  <button
+                    type="button"
+                    onClick={() => actions.onApprove(row)}
+                    className={`mt-1 block rounded-full px-2 py-0.5 text-xs font-medium hover:underline ${
+                      row.allocation.approval === "PENDING" ? "bg-amber-100 text-amber-800" : "text-slate-500"
+                    }`}
+                  >
+                    {row.allocation.approval === "PENDING" ? "Pending approval" : "Change approval"}
+                  </button>
                 )}
               </td>
               <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">

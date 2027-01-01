@@ -2,7 +2,7 @@ import { Router } from "express";
 import { validate } from "../../middleware/validate";
 import { authenticate } from "../auth/auth.middleware";
 import { authorize } from "../auth/authorize.middleware";
-import { loanIdParamSchema, createEntrySchema, entryIdParamSchema, updateEntrySchema } from "./ledger.validators";
+import { loanIdParamSchema, createEntrySchema, entryIdParamSchema, splitSchema, updateEntrySchema } from "./ledger.validators";
 import * as controller from "./ledger.controller";
 
 /**
@@ -26,6 +26,17 @@ import * as controller from "./ledger.controller";
  * side would either fork a second source of truth or rewrite history.
  */
 export const ledgerRouter = Router();
+
+// Approving left-over money is open to every signed-in user.
+// "/pending-splits" comes before "/:loanId" so it is not read as a loan id.
+ledgerRouter.get("/pending-splits", authenticate, controller.getPendingSplits);
+
+ledgerRouter.post(
+  "/:loanId/entries/:entryId/split",
+  authenticate,
+  validate({ params: entryIdParamSchema, body: splitSchema }),
+  controller.approveSplit
+);
 
 ledgerRouter.get(
   "/:loanId",

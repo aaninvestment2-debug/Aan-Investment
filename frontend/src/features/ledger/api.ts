@@ -1,5 +1,5 @@
 import { apiRequest } from "../../lib/api";
-import type { CreateEntryInput, DpdGrid, LedgerEntry, LoanLedger, UpdateEntryInput } from "./types";
+import type { CreateEntryInput, DpdGrid, LedgerWriteResult, LoanLedger, PendingSplit, UpdateEntryInput } from "./types";
 
 interface Envelope<T> {
   success: true;
@@ -11,8 +11,8 @@ export async function getLedger(loanId: string): Promise<LoanLedger> {
   return res.data;
 }
 
-export async function createEntry(loanId: string, input: CreateEntryInput): Promise<LedgerEntry> {
-  const res = await apiRequest<Envelope<LedgerEntry>>(`/ledger/${loanId}/entries`, {
+export async function createEntry(loanId: string, input: CreateEntryInput): Promise<LedgerWriteResult> {
+  const res = await apiRequest<Envelope<LedgerWriteResult>>(`/ledger/${loanId}/entries`, {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -24,8 +24,8 @@ export async function createEntry(loanId: string, input: CreateEntryInput): Prom
  * (imported) or system-posted entry with 403 and the reason, whatever the UI
  * offered.
  */
-export async function updateEntry(loanId: string, entryId: string, input: UpdateEntryInput): Promise<LedgerEntry> {
-  const res = await apiRequest<Envelope<LedgerEntry>>(`/ledger/${loanId}/entries/${entryId}`, {
+export async function updateEntry(loanId: string, entryId: string, input: UpdateEntryInput): Promise<LedgerWriteResult> {
+  const res = await apiRequest<Envelope<LedgerWriteResult>>(`/ledger/${loanId}/entries/${entryId}`, {
     method: "PATCH",
     body: JSON.stringify(input),
   });
@@ -33,10 +33,23 @@ export async function updateEntry(loanId: string, entryId: string, input: Update
 }
 
 /** Remove a hand-recorded Payment or Receipt. Locked entries go only with their whole import. */
-export async function deleteEntry(loanId: string, entryId: string): Promise<LedgerEntry> {
-  const res = await apiRequest<Envelope<LedgerEntry>>(`/ledger/${loanId}/entries/${entryId}`, {
+export async function deleteEntry(loanId: string, entryId: string): Promise<LedgerWriteResult> {
+  const res = await apiRequest<Envelope<LedgerWriteResult>>(`/ledger/${loanId}/entries/${entryId}`, {
     method: "DELETE",
   });
+  return res.data;
+}
+
+export async function approveSplit(
+  loanId: string,
+  entryId: string,
+  input: { principalAmount: number; advanceAmount: number },
+): Promise<void> {
+  await apiRequest(`/ledger/${loanId}/entries/${entryId}/split`, { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function getPendingSplits(): Promise<PendingSplit[]> {
+  const res = await apiRequest<Envelope<PendingSplit[]>>("/ledger/pending-splits");
   return res.data;
 }
 

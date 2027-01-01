@@ -243,3 +243,55 @@ export const ledgerEntries = pgTable("ledger_entries", {
         .on(table.importId),
 
 }));
+
+/* ============================================================
+   RECEIPT SPLITS
+
+   What somebody approved for the money a Receipt (or a TDS
+   credit) left over after the interest then due: how much is
+   principal repayment and how much advance interest. No row means
+   not yet approved, and the money is held as advance interest.
+
+   Kept apart from ledger_entries so that approving never writes
+   to an entry, locked ones included.
+============================================================ */
+
+export const receiptSplits = pgTable("receipt_splits", {
+
+    id: uuid("id")
+        .defaultRandom()
+        .primaryKey(),
+
+    loanId: uuid("loan_id")
+        .references(() => loans.id, {
+            onDelete: "cascade",
+        })
+        .notNull(),
+
+    entryId: uuid("entry_id")
+        .references(() => ledgerEntries.id, {
+            onDelete: "cascade",
+        })
+        .notNull(),
+
+    principalAmount: money("principal_amount")
+        .notNull(),
+
+    advanceAmount: money("advance_amount")
+        .notNull(),
+
+    decidedBy: uuid("decided_by")
+        .references(() => users.id, {
+            onDelete: "set null",
+        }),
+
+    decidedAt: timestamp("decided_at", { withTimezone: true })
+        .defaultNow()
+        .notNull(),
+
+}, (table) => ({
+
+    receiptSplitEntryIdx: uniqueIndex("receipt_split_entry_idx")
+        .on(table.entryId),
+
+}));

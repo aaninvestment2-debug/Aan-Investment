@@ -15,6 +15,12 @@ export async function previewImport(loanId: string, sheet: ImportSheetPayload): 
   return res.data;
 }
 
+/** Posting or removing history is done at once, or waits for approval when it changes principal. */
+interface MaybePending<T> {
+  result?: T | null;
+  pendingChangeRequest: { id: string } | null;
+}
+
 /**
  * Post the sheet into the loan's ledger. Refused unless its preview is clean.
  * Every entry it posts is locked — `lockedEntryCount` is how many.
@@ -22,8 +28,8 @@ export async function previewImport(loanId: string, sheet: ImportSheetPayload): 
 export async function postImport(
   loanId: string,
   sheet: ImportSheetPayload,
-): Promise<{ importId: string; lockedEntryCount: number; loanStatus: string | null }> {
-  const res = await apiRequest<Envelope<{ importId: string; lockedEntryCount: number; loanStatus: string | null }>>(
+): Promise<MaybePending<{ importId: string; lockedEntryCount: number; loanStatus: string | null }>> {
+  const res = await apiRequest<Envelope<MaybePending<{ importId: string; lockedEntryCount: number; loanStatus: string | null }>>>(
     `/kpi-ledger/${loanId}/imports`,
     {
       method: "POST",
@@ -39,8 +45,8 @@ export async function listImports(loanId: string): Promise<LedgerImportSummary[]
 }
 
 /** Remove an import and every ledger entry it posted. */
-export async function removeImport(loanId: string, importId: string): Promise<{ loanStatus: string | null }> {
-  const res = await apiRequest<Envelope<{ loanStatus: string | null }>>(`/kpi-ledger/${loanId}/imports/${importId}`, {
+export async function removeImport(loanId: string, importId: string): Promise<MaybePending<never>> {
+  const res = await apiRequest<Envelope<MaybePending<never>>>(`/kpi-ledger/${loanId}/imports/${importId}`, {
     method: "DELETE",
   });
   return res.data;

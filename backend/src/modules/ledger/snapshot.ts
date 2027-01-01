@@ -29,7 +29,9 @@ export interface LoanSnapshot {
   principalOutstanding: number;
   /** Interest posted (net of TDS) and not yet received, all months together. */
   interestOutstanding: number;
-  /** Everything the borrower owes: principal plus unpaid interest. Always equals `closingBalance`. */
+  /** Advance interest held for the borrower, approved or awaiting approval. */
+  advanceHeld: number;
+  /** Everything the borrower owes: principal plus unpaid interest, less the advance held. Always equals `closingBalance`. */
   totalPayable: number;
   /** The ledger's running balance after its last entry on or before `asOf`. */
   closingBalance: number;
@@ -138,9 +140,9 @@ export function computeLoanSnapshot(entries: LedgerEntryRow[], asOf: string): Lo
   }
 
   closingBalance = round2(closingBalance);
-  const { principal, interest } = allocation.closing;
+  const { principal, interest, advance } = allocation.closing;
   const interestOutstanding = round2(interest.reduce((sum, m) => sum + m.amount, 0));
-  const partsTotal = round2(principal + interestOutstanding);
+  const partsTotal = round2(principal + interestOutstanding - advance);
 
   if (Math.abs(partsTotal - closingBalance) > TIE_OUT_TOLERANCE) {
     throw new SnapshotIntegrityError(upTo[0]?.loanId, asOf, closingBalance, partsTotal);
@@ -161,6 +163,7 @@ export function computeLoanSnapshot(entries: LedgerEntryRow[], asOf: string): Lo
     bifurcation: allocation.closing,
     principalOutstanding: principal,
     interestOutstanding,
+    advanceHeld: advance,
     totalPayable: partsTotal,
     closingBalance,
     amountOverdue: dpd.amountOverdue,

@@ -104,7 +104,9 @@ export async function assembleMonthBalanceEvents(
 ): Promise<LedgerBalanceEvent[]> {
   const rows = await getEntriesUpTo(loanId, monthEnd);
   const filtered = excludeAccrualMonth ? rows.filter((r) => r.accrualMonth !== excludeAccrualMonth) : rows;
-  return toBalanceEvents(filtered);
+  // Advance interest is not a repayment, so interest still runs on the balance without it.
+  const advance = allocateLedger(filtered).advanceChanges.map((c) => ({ date: parseIsoDate(c.date), delta: c.delta }));
+  return [...toBalanceEvents(filtered), ...advance];
 }
 
 /* ============================================================
@@ -476,14 +478,48 @@ export async function deleteLedgerEntry(input: DeleteLedgerEntryInput): Promise<
 
    A Payment or Receipt entry *is* the money movement — there's
    no split: an employee's request is held whole as a PENDING
-   change request; an admin's applies immediately as before,
-   including the loan-status sync a real post always triggers.
+   change request; an admin's applies immediately, including the
+   loan-status sync a real post always triggers — unless it
+   changes the principal, which waits for approval whoever asks,
+   and which any signed-in user may approve.
 
    `updateLedgerEntry`/`deleteLedgerEntry` already write their own
    audit entry (above); the generic change-request approval would
    otherwise log the same action a second time, so their appliers
    are registered with `selfAudits: true`.
 ──────────────────────────────────────────────────────── */
+
+type LedgerChange =
+  | { action: "CREATE"; input: CreateLedgerEntryInput }
+  | { action: "UPDATE"; loanId: string; entryId: string; patch: UpdateLedgerEntryInput["patch"] }
+  | { action: "DELETE"; loanId: string; entryId: string };
+
+/** Whether making this change would move the loan's principal. */
+async function changesPrincipal(change: LedgerChange): Promise<boolean> {
+  const loanId = change.action === "CREATE" ? change.input.loanId : change.loanId;
+  const before = await getEntriesForLoan(loanId);
+
+  let after: LedgerEntryRow[];
+  if (change.action === "CREATE") {
+    const { entryDate, vchType, amount } = change.input;
+    const added = {
+      id: "new",
+      ...toRowValues({ entryDate, vchType, amount, narration: null }),
+      accrualMonth: null,
+      sequenceNo: Number.MAX_SAFE_INTEGER,
+    };
+    after = [...before, added as unknown as LedgerEntryRow];
+  } else if (change.action === "DELETE") {
+    after = before.filter((e) => e.id !== change.entryId);
+  } else {
+    after = before.map((e) =>
+      e.id === change.entryId ? { ...e, ...toRowValues(patchFields(entryFields(e), change.patch)) } : e,
+    );
+  }
+  after.sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.sequenceNo - b.sequenceNo);
+
+  return allocateLedger(after).closing.principal !== allocateLedger(before).closing.principal;
+}
 
 export interface RequestRecordPaymentOrReceiptResult {
   entry: LedgerEntryRow | null;
@@ -494,7 +530,7 @@ export async function requestRecordPaymentOrReceipt(
   input: CreateLedgerEntryInput,
   actor: RequestActor,
 ): Promise<RequestRecordPaymentOrReceiptResult> {
-  if (actor.isAdmin) {
+  if (actor.isAdmin && !(await changesPrincipal({ action: "CREATE", input }))) {
     const entry = await recordPaymentOrReceipt(input);
     await recordAudit({
       actor: { userId: actor.userId, ipAddress: actor.ipAddress, userAgent: actor.userAgent },
@@ -506,6 +542,9 @@ export async function requestRecordPaymentOrReceipt(
     await syncLoanStatusWithLedger(input.loanId);
     return { entry, pendingChangeRequest: null };
   }
+
+  // Refused now rather than when somebody comes to approve it.
+  await assertDateAfterImportedHistory(input.loanId, input.entryDate);
 
   const pendingChangeRequest = await submitChangeRequest({
     entityType: CHANGE_REQUEST_ENTITY.LEDGER_ENTRY,
@@ -530,7 +569,10 @@ export async function requestUpdateLedgerEntry(
   patch: UpdateLedgerEntryInput["patch"],
   actor: RequestActor,
 ): Promise<RequestUpdateLedgerEntryResult> {
-  if (actor.isAdmin) {
+  // A locked or system-posted entry is refused now rather than queued.
+  await loadEditableEntry(loanId, entryId);
+
+  if (actor.isAdmin && !(await changesPrincipal({ action: "UPDATE", loanId, entryId, patch }))) {
     const entry = await updateLedgerEntry({ loanId, entryId, patch, actor });
     await syncLoanStatusWithLedger(loanId);
     return { entry, pendingChangeRequest: null };
@@ -558,7 +600,9 @@ export async function requestDeleteLedgerEntry(
   entryId: string,
   actor: RequestActor,
 ): Promise<RequestDeleteLedgerEntryResult> {
-  if (actor.isAdmin) {
+  await loadEditableEntry(loanId, entryId);
+
+  if (actor.isAdmin && !(await changesPrincipal({ action: "DELETE", loanId, entryId }))) {
     await deleteLedgerEntry({ loanId, entryId, actor });
     await syncLoanStatusWithLedger(loanId);
     return { deleted: true, pendingChangeRequest: null };
@@ -579,12 +623,17 @@ export async function requestDeleteLedgerEntry(
 // Approving a pending LEDGER_ENTRY change calls the exact same functions an
 // admin's own direct edit would — registered once, at module load, so the
 // generic change-request module never has to import this one.
-registerApplier(CHANGE_REQUEST_ENTITY.LEDGER_ENTRY, "CREATE", async (payload) => {
-  const input = payload as CreateLedgerEntryInput;
-  const entry = await recordPaymentOrReceipt(input);
-  await syncLoanStatusWithLedger(input.loanId);
-  return entry;
-});
+registerApplier(
+  CHANGE_REQUEST_ENTITY.LEDGER_ENTRY,
+  "CREATE",
+  async (payload) => {
+    const input = payload as CreateLedgerEntryInput;
+    const entry = await recordPaymentOrReceipt(input);
+    await syncLoanStatusWithLedger(input.loanId);
+    return entry;
+  },
+  { anyUserMayReview: (payload) => changesPrincipal({ action: "CREATE", input: payload as CreateLedgerEntryInput }) },
+);
 registerApplier(
   CHANGE_REQUEST_ENTITY.LEDGER_ENTRY,
   "UPDATE",
@@ -594,7 +643,13 @@ registerApplier(
     await syncLoanStatusWithLedger(loanId);
     return entry;
   },
-  { selfAudits: true },
+  {
+    selfAudits: true,
+    anyUserMayReview: (payload, entityId) => {
+      const { loanId, patch } = payload as { loanId: string; patch: UpdateLedgerEntryInput["patch"] };
+      return changesPrincipal({ action: "UPDATE", loanId, entryId: entityId!, patch });
+    },
+  },
 );
 registerApplier(
   CHANGE_REQUEST_ENTITY.LEDGER_ENTRY,
@@ -605,7 +660,13 @@ registerApplier(
     await syncLoanStatusWithLedger(loanId);
     return entry;
   },
-  { selfAudits: true },
+  {
+    selfAudits: true,
+    anyUserMayReview: (payload, entityId) => {
+      const { loanId } = payload as { loanId: string };
+      return changesPrincipal({ action: "DELETE", loanId, entryId: entityId! });
+    },
+  },
 );
 
 /**

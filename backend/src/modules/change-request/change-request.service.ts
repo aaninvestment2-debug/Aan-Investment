@@ -1,4 +1,4 @@
-import { BadRequestError, ConflictError, NotFoundError } from "../../common/errors";
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../common/errors";
 import { recordAudit } from "../audit/audit.service";
 import * as repository from "./change-request.repository";
 import type {
@@ -31,6 +31,8 @@ interface ApplierEntry {
      * audit call for those, instead of double-logging the same action.
      */
     selfAudits: boolean;
+    /** True for a request any signed-in user may review, not only an admin: one that changes principal. */
+    anyUserMayReview?: (payload: unknown, entityId: string | null) => Promise<boolean>;
 }
 
 const appliers = new Map<string, ApplierEntry>();
@@ -43,9 +45,23 @@ export function registerApplier(
     entityType: ChangeRequestEntityType,
     action: ChangeRequestAction,
     applier: ChangeRequestApplier,
-    options?: { selfAudits?: boolean },
+    options?: { selfAudits?: boolean; anyUserMayReview?: ApplierEntry["anyUserMayReview"] },
 ): void {
-    appliers.set(applierKey(entityType, action), { fn: applier, selfAudits: options?.selfAudits ?? false });
+    appliers.set(applierKey(entityType, action), {
+        fn: applier,
+        selfAudits: options?.selfAudits ?? false,
+        anyUserMayReview: options?.anyUserMayReview,
+    });
+}
+
+async function assertMayReview(row: ChangeRequestRow, reviewer: RequestActor): Promise<void> {
+    if (reviewer.isAdmin) return;
+    const entry = appliers.get(
+        applierKey(row.entityType as ChangeRequestEntityType, row.action as ChangeRequestAction),
+    );
+    if (!(await entry?.anyUserMayReview?.(row.payload, row.entityId))) {
+        throw new ForbiddenError("Only an admin can review this change.");
+    }
 }
 
 function getApplier(entityType: ChangeRequestEntityType, action: ChangeRequestAction): ApplierEntry {
@@ -78,6 +94,7 @@ export async function approveChangeRequest(
     notes?: string,
 ): Promise<ChangeRequestRow> {
     const row = await loadPending(id);
+    await assertMayReview(row, approver);
     const { fn: applier, selfAudits } = getApplier(
         row.entityType as ChangeRequestEntityType,
         row.action as ChangeRequestAction,
@@ -132,7 +149,7 @@ export async function rejectChangeRequest(
     approver: RequestActor,
     notes?: string,
 ): Promise<ChangeRequestRow> {
-    await loadPending(id);
+    await assertMayReview(await loadPending(id), approver);
 
     const updated = await repository.markReviewed(id, {
         status: "REJECTED",
@@ -193,8 +210,13 @@ export async function rejectAll(
     return bulkReject(ids, approver, notes);
 }
 
-export async function listPendingForAdmin(filters: ListChangeRequestsFilters): Promise<ChangeRequestRow[]> {
-    return repository.list({ ...filters, status: filters.status ?? "PENDING" });
+export async function listPendingForAdmin(
+    filters: ListChangeRequestsFilters,
+    viewer: RequestActor,
+): Promise<ChangeRequestRow[]> {
+    const rows = await repository.list({ ...filters, status: filters.status ?? "PENDING" });
+    // Others see only the ledger requests, the ones that can change principal.
+    return viewer.isAdmin ? rows : rows.filter((r) => r.entityType.startsWith("LEDGER_"));
 }
 
 export async function listMine(userId: string, filters: ListChangeRequestsFilters): Promise<ChangeRequestRow[]> {

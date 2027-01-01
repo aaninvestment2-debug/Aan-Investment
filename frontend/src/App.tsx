@@ -52,11 +52,12 @@ export default function App() {
           <Route path="/collateral" element={<Navigate to="/loans" replace />} />
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/my-approvals" element={<MyApprovalsPage />} />
+          {/* Every user can approve changes of principal. */}
+          <Route path="/admin/approvals" element={<ApprovalsPage />} />
           <Route element={<AdminRoute />}>
             <Route path="/admin/notifications" element={<NotificationsPage />} />
             <Route path="/admin/users" element={<UsersPage />} />
             <Route path="/admin/users/new" element={<CreateUserPage />} />
-            <Route path="/admin/approvals" element={<ApprovalsPage />} />
             <Route path="/admin/audit-log" element={<AuditLogPage />} />
           </Route>
         </Route>

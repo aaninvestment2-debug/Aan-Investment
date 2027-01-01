@@ -3,6 +3,8 @@ import { AUDIT_ENTITY } from "../audit/audit.constants";
 import { recordAudit } from "../audit/audit.service";
 import type { AuditActor } from "../audit/audit.types";
 import { recomputeMonthsFrom } from "../ledger/ledger.service";
+import { allocateLedger } from "../ledger/allocation";
+import { getEntriesForLoan } from "../ledger/ledger.repository";
 import { syncLoanStatusWithLedger } from "../ledger/loanStatus";
 import type { RequestActor } from "../../common/http/actor";
 import { registerApplier, submitChangeRequest } from "../change-request/change-request.service";
@@ -162,10 +164,19 @@ export async function removeImport(
    Posting or removing an import moves a whole block of ledger
    history — there's no split: an employee's request is held
    whole as a PENDING change request; an admin's applies
-   immediately as before. `postImport`/`removeImport` already
+   immediately unless it changes the principal, which waits for
+   approval by any signed-in user. `postImport`/`removeImport` already
    write their own audit entry (above), so their appliers are
    registered with `selfAudits: true` to avoid logging twice.
 ──────────────────────────────────────────────────────── */
+
+const postingChangesPrincipal = (sheet: ImportSheetInput): boolean => analyzeSheet(sheet.rows).totals.disbursed > 0;
+
+async function removalChangesPrincipal(loanId: string, importId: string): Promise<boolean> {
+  const entries = await getEntriesForLoan(loanId);
+  const remaining = entries.filter((e) => e.importId !== importId);
+  return allocateLedger(remaining).closing.principal !== allocateLedger(entries).closing.principal;
+}
 
 export interface RequestPostImportResult {
   result: Awaited<ReturnType<typeof postImport>> | null;
@@ -177,9 +188,14 @@ export async function requestPostImport(
   sheet: ImportSheetInput,
   actor: RequestActor,
 ): Promise<RequestPostImportResult> {
-  if (actor.isAdmin) {
+  const changesPrincipal = postingChangesPrincipal(sheet);
+  if (actor.isAdmin && !changesPrincipal) {
     const result = await postImport(loanId, sheet, actor);
     return { result, pendingChangeRequest: null };
+  }
+  // A sheet that cannot be posted is refused now rather than queued.
+  if (!(await previewImport(loanId, sheet)).canPost) {
+    throw new BadRequestError("This sheet cannot be posted until every problem is fixed.");
   }
 
   const pendingChangeRequest = await submitChangeRequest({
@@ -204,7 +220,7 @@ export async function requestRemoveImport(
   importId: string,
   actor: RequestActor,
 ): Promise<RequestRemoveImportResult> {
-  if (actor.isAdmin) {
+  if (actor.isAdmin && !(await removalChangesPrincipal(loanId, importId))) {
     await removeImport(loanId, importId, actor);
     return { removed: true, pendingChangeRequest: null };
   }
@@ -232,7 +248,10 @@ registerApplier(
     const result = await postImport(loanId, sheet, { userId: requestedBy });
     return { id: result.importId, ...result };
   },
-  { selfAudits: true },
+  {
+    selfAudits: true,
+    anyUserMayReview: async (payload) => postingChangesPrincipal((payload as { sheet: ImportSheetInput }).sheet),
+  },
 );
 registerApplier(
   CHANGE_REQUEST_ENTITY.LEDGER_IMPORT,
@@ -241,7 +260,10 @@ registerApplier(
     const { loanId, requestedBy } = payload as { loanId: string; requestedBy: string };
     return removeImport(loanId, entityId!, { userId: requestedBy });
   },
-  { selfAudits: true },
+  {
+    selfAudits: true,
+    anyUserMayReview: (payload, entityId) => removalChangesPrincipal((payload as { loanId: string }).loanId, entityId!),
+  },
 );
 
 export async function getImports(loanId: string): Promise<LedgerImportSummary[]> {

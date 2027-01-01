@@ -1,5 +1,5 @@
-import { eq, and, asc, isNull, lte, gte, inArray, isNotNull, max, sql } from "drizzle-orm";
-import { db, ledgerEntries, ledgerImports, loans } from "../../db";
+import { eq, and, asc, isNull, lte, gte, inArray, isNotNull, max, sql, getTableColumns, type SQL } from "drizzle-orm";
+import { db, borrowers, ledgerEntries, ledgerImports, loans, receiptSplits } from "../../db";
 import { NotFoundError } from "../../common/errors";
 import { EDITABLE_VCH_TYPES, type EditableVchType } from "./entryRules";
 
@@ -11,7 +11,10 @@ import { EDITABLE_VCH_TYPES, type EditableVchType } from "./entryRules";
  */
 const dbNow = sql`now()`;
 
-export type LedgerEntryRow = typeof ledgerEntries.$inferSelect;
+export type LedgerEntryRow = typeof ledgerEntries.$inferSelect & {
+  /** What was approved for the money this entry left over; null or absent until somebody approves. */
+  split?: { principalAmount: string; advanceAmount: string } | null;
+};
 
 /** Either the top-level `db` or a transaction handle — for callers outside this module. */
 export type LedgerDbOrTx = typeof db | Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
@@ -28,31 +31,33 @@ export async function inLedgerTransaction<T>(work: (tx: LedgerDbOrTx) => Promise
   return db.transaction(work);
 }
 
+/** Entries with their approved splits, which every money figure needs. */
+const selectEntries = (where: SQL | undefined) =>
+  db
+    .select({
+      ...getTableColumns(ledgerEntries),
+      split: { principalAmount: receiptSplits.principalAmount, advanceAmount: receiptSplits.advanceAmount },
+    })
+    .from(ledgerEntries)
+    .leftJoin(receiptSplits, eq(receiptSplits.entryId, ledgerEntries.id))
+    .where(where);
+
 /** All entries for a loan, oldest first — entryDate then sequenceNo as the stable same-day tiebreak. */
 export async function getEntriesForLoan(loanId: string): Promise<LedgerEntryRow[]> {
-  return db
-    .select()
-    .from(ledgerEntries)
-    .where(eq(ledgerEntries.loanId, loanId))
+  return selectEntries(eq(ledgerEntries.loanId, loanId))
     .orderBy(asc(ledgerEntries.entryDate), asc(ledgerEntries.sequenceNo));
 }
 
 /** All entries for several loans in one read, each loan's oldest first — for list views. */
 export async function getEntriesForLoans(loanIds: string[]): Promise<LedgerEntryRow[]> {
   if (loanIds.length === 0) return [];
-  return db
-    .select()
-    .from(ledgerEntries)
-    .where(inArray(ledgerEntries.loanId, loanIds))
+  return selectEntries(inArray(ledgerEntries.loanId, loanIds))
     .orderBy(asc(ledgerEntries.loanId), asc(ledgerEntries.entryDate), asc(ledgerEntries.sequenceNo));
 }
 
 /** Every entry dated on or before `monthEnd`, oldest first — the raw material for a month's balance walk. */
 export async function getEntriesUpTo(loanId: string, monthEnd: string): Promise<LedgerEntryRow[]> {
-  return db
-    .select()
-    .from(ledgerEntries)
-    .where(and(eq(ledgerEntries.loanId, loanId), lte(ledgerEntries.entryDate, monthEnd)))
+  return selectEntries(and(eq(ledgerEntries.loanId, loanId), lte(ledgerEntries.entryDate, monthEnd)))
     .orderBy(asc(ledgerEntries.entryDate), asc(ledgerEntries.sequenceNo));
 }
 
@@ -329,6 +334,38 @@ export async function updateEntryAmountAndRate(
   }
 
   return updated;
+}
+
+/* ============================================================
+   APPROVED SPLITS
+============================================================ */
+
+/** Records, or replaces, what was approved for one entry's left-over money. */
+export async function saveReceiptSplit(
+  input: { loanId: string; entryId: string; principalAmount: number; advanceAmount: number; decidedBy: string },
+  tx: DbOrTx,
+): Promise<void> {
+  const values = {
+    principalAmount: input.principalAmount.toFixed(2),
+    advanceAmount: input.advanceAmount.toFixed(2),
+    decidedBy: input.decidedBy,
+  };
+  await tx
+    .insert(receiptSplits)
+    .values({ loanId: input.loanId, entryId: input.entryId, ...values })
+    .onConflictDoUpdate({ target: receiptSplits.entryId, set: { ...values, decidedAt: dbNow } });
+}
+
+/** Loans that have received money, with the names an approver needs to recognise them. */
+export async function getLoansWithCredits(): Promise<
+  Array<{ loanId: string; loanAccountNumber: string; borrowerName: string }>
+> {
+  return db
+    .selectDistinct({ loanId: loans.id, loanAccountNumber: loans.loanAccountNumber, borrowerName: borrowers.name })
+    .from(ledgerEntries)
+    .innerJoin(loans, and(eq(ledgerEntries.loanId, loans.id), isNull(loans.deletedAt)))
+    .innerJoin(borrowers, eq(loans.borrowerId, borrowers.id))
+    .where(isNotNull(ledgerEntries.credit));
 }
 
 /* ============================================================

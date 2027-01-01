@@ -320,7 +320,7 @@ describe("receipts, partial payments and TDS", () => {
     expect(accrual.interestPaid).toBe(15_534.24);
     expect(accrual.interestDue).toBe(0);
     expect(accrual.interestOverdue).toBe(0);
-    // Still accrued the whole month so far, on a balance the surplus reduced.
+    // Still accrued the whole month so far; the surplus is held, not repaid.
     expect(accrual.interestAccruedTillToday).toBeGreaterThan(17_260.27);
   });
 });

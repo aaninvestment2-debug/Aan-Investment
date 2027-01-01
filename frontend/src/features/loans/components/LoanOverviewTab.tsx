@@ -122,6 +122,14 @@ export function LoanOverviewTab({ loan }: { loan: Loan }) {
                     <td className="py-2 text-right font-medium text-slate-900">{formatCurrency(m.amount, 2)}</td>
                   </tr>
                 ))}
+                {s.advanceHeld > 0 && (
+                  <tr>
+                    <td className="py-2 text-slate-700">
+                      Less: advance interest{s.bifurcation.advancePending > 0 ? " (includes money pending approval)" : ""}
+                    </td>
+                    <td className="py-2 text-right font-medium text-slate-900">−{formatCurrency(s.advanceHeld, 2)}</td>
+                  </tr>
+                )}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-300">
