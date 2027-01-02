@@ -185,8 +185,13 @@ function classify(vchType: string | null, debit: number | null, credit: number |
  * sheet's, and everything that stops it being posted.
  *
  * Rows with no date and no amount are the sheet's own furniture (a totals
- * line) and are left out. An "Opening Balance" line is refused: the history
- * has to start from the loan's first entry for its balances to be rebuilt.
+ * line) and are left out.
+ *
+ * An "Opening Balance" line is a check, not an entry: it must equal what the
+ * rows before it add up to. That is nil at the very start of the history, and
+ * the previous year's closing balance when several years' sheets are posted
+ * together — so a missing year, or a sheet from another loan, is refused.
+ * Nothing is posted for it.
  */
 export function analyzeSheet(input: SheetRowInput[]): SheetAnalysis {
   const rows: AnalyzedRow[] = [];
@@ -195,23 +200,48 @@ export function analyzeSheet(input: SheetRowInput[]): SheetAnalysis {
   let running = 0;
   let previousDate: string | null = null;
   let lastInterestMonth: string | null = null;
+  const openingRows = new Set<number>();
 
   input.forEach((row, index) => {
     const debit = parseAmount(row.debit);
     const credit = parseAmount(row.credit);
     const entryDate = parseSheetDate(row.date);
+    const narration = [row.particulars?.trim(), row.narration?.trim()].filter(Boolean).join(" — ");
+
+    if (/opening\s+balance/i.test(row.particulars ?? "")) {
+      const opening = row.balance?.trim() ? parseBalance(row.balance) : round2((debit ?? 0) - (credit ?? 0));
+      const ties = opening !== null && Math.abs(opening - running) <= TIE_TOLERANCE;
+      const problem = ties
+        ? null
+        : rows.some((r) => r.kind !== null)
+          ? `This sheet opens at ${opening}, but the sheets before it close at ${running}. A period is missing between them, or they are not the same loan's ledger.`
+          : `The history starts with an opening balance of ${opening}. Export the ledger from the loan's first entry so every balance can be rebuilt.`;
+      if (problem) problems.push({ index, message: problem });
+      openingRows.add(index);
+      rows.push({
+        index,
+        entryDate,
+        kind: null,
+        amount: null,
+        narration,
+        sourceVchType: row.vchType,
+        sourceVchNo: row.vchNo,
+        sheetBalance: opening,
+        computedBalance: running,
+        ties,
+        problem,
+      });
+      return;
+    }
 
     // A totals or blank line at the foot of the sheet: no date of its own.
     if (!row.date && !row.vchType && !row.vchNo) return;
 
-    const narration = [row.particulars?.trim(), row.narration?.trim()].filter(Boolean).join(" — ");
     let problem: string | null = null;
     let kind: ImportedKind | null = null;
     let amount: number | null = null;
 
-    if (/opening\s+balance/i.test(row.particulars ?? "")) {
-      problem = "An opening balance line. Export the ledger from the loan's first entry so every balance can be rebuilt.";
-    } else if (!entryDate) {
+    if (!entryDate) {
       problem = `"${row.date ?? ""}" is not a date that can be read.`;
     } else if (previousDate && entryDate < previousDate) {
       problem = "Dated before the row above it. The sheet must be in date order.";
@@ -255,7 +285,8 @@ export function analyzeSheet(input: SheetRowInput[]): SheetAnalysis {
     });
   });
 
-  const dated = rows.filter((r) => r.entryDate !== null);
+  // Opening-balance lines post nothing, so they never start or end the history's date range.
+  const dated = rows.filter((r) => r.entryDate !== null && !openingRows.has(r.index));
   if (dated.length === 0) problems.push({ index: -1, message: "The sheet has no rows to import." });
 
   return {

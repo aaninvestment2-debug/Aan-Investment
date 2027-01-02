@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import { borrowerRoutes, promoterRoutes } from "../modules/borrower";
 import { loanRoutes } from "../modules/loan";
+import { loanBorrowerRouter } from "../modules/loan-borrower";
 import { guarantorRoutes } from "../modules/guarantor";
 
 /**
@@ -23,6 +24,9 @@ apiRouter.use("/borrowers", borrowerRoutes);
 // Disbursements are not a route of their own: they are Payment entries on the
 // loan's ledger (/ledger/:loanId/entries), the only way money enters a loan.
 apiRouter.use("/loans/:loanId/guarantors", guarantorRoutes);
+// A loan's borrower roster — who is on it, and for what share. Mounted
+// before the general "/loans" router for the same reason as guarantors.
+apiRouter.use("/loans/:loanId/borrowers", loanBorrowerRouter);
 apiRouter.use("/loans", loanRoutes);
 
 export default apiRouter;

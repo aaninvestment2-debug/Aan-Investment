@@ -46,10 +46,10 @@ export function LoansPage() {
       render: (l) => (
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-900">{l.loanAccountNumber}</span>
+            <span className="font-semibold text-slate-900">{l.borrowerName ?? "—"}</span>
             {pendingLoanIdSet.has(l.id) && <Badge status="PENDING" label="Approval pending" />}
           </div>
-          <div className="text-xs text-slate-500">{l.borrowerName ?? "—"}</div>
+          <div className="text-xs text-slate-500">{l.loanAccountNumber}</div>
         </div>
       ),
     },

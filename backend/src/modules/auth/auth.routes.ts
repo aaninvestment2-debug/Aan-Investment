@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { validate } from "../../middleware/validate";
+import { loginRateLimiter } from "../../middleware/rateLimit";
 import { authenticate } from "./auth.middleware";
 import { authorize } from "./authorize.middleware";
 import {
@@ -26,7 +27,7 @@ import * as controller from "./auth.controller";
 export const authRouter = Router();
 
 authRouter.post("/register", validate({ body: registerSchema }), controller.register);
-authRouter.post("/login", validate({ body: loginSchema }), controller.login);
+authRouter.post("/login", loginRateLimiter, validate({ body: loginSchema }), controller.login);
 authRouter.post("/logout", controller.logout);
 authRouter.post(
     "/forgot-password",

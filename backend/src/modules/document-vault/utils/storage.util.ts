@@ -94,10 +94,13 @@ export async function removeObject(objectPath: string): Promise<void> {
     }
 }
 
-export async function createSignedUrl(objectPath: string, expiresInSeconds: number): Promise<string> {
+/** `downloadAs`: the browser saves the file under this name instead of opening it. */
+export async function createSignedUrl(objectPath: string, expiresInSeconds: number, downloadAs?: string): Promise<string> {
     const supabase = getClient();
 
-    const { data, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrl(objectPath, expiresInSeconds);
+    const { data, error } = await supabase.storage
+        .from(BUCKET_NAME)
+        .createSignedUrl(objectPath, expiresInSeconds, downloadAs ? { download: downloadAs } : undefined);
 
     if (error || !data) {
         throw new StorageError(`Failed to create signed URL: ${error?.message ?? "unknown error"}`, error);

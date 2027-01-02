@@ -1,6 +1,6 @@
 import { Card } from "../../../components/ui/Card";
 import { SelectField, TextField, TextAreaField } from "../../../components/ui/Field";
-import { BorrowerSelect } from "../../lookup/BorrowerSelect";
+import { RosterEditor } from "../../loan-borrowers/components/RosterEditor";
 import { INCLUDE_OPENING_CLOSING_DAYS_OPTIONS, INTEREST_BASIS_OPTIONS } from "../interestConfig";
 import {
   CIBIL_COLLATERAL_TYPES,
@@ -86,15 +86,13 @@ export function LoanMasterFields({
             required
           />
           <div className="lg:col-span-2">
-            {lockedBorrowerLabel !== undefined ? (
+            {lockedBorrowerLabel !== undefined && (
               <TextField
-                label="Borrower"
+                label="Primary borrower"
                 value={lockedBorrowerLabel}
                 disabled
-                title="The borrower on a loan can't be changed after creation."
+                title="A loan's primary borrower can't be changed after creation. Manage the loan's borrowers on its Borrowers tab."
               />
-            ) : (
-              <BorrowerSelect value={form.borrowerId} onChange={(v) => onChange({ borrowerId: v })} required />
             )}
           </div>
           <SelectField
@@ -158,6 +156,24 @@ export function LoanMasterFields({
           </SelectField> */}
           {/* intentionally removed since the default loan status has to active and the user should not be able to create it in the first place  */}
         </div>
+
+        {/* Whether a loan is carried by one borrower or several is decided here,
+            as the loan is created — a borrower is simply a borrower, and the
+            same one can be primary on this loan and joint on the next. After
+            creation the roster is managed on the loan's Borrowers tab, so the
+            editor is not offered when the borrower is locked. */}
+        {lockedBorrowerLabel === undefined && (
+          <div className="mt-4 border-t border-slate-200 pt-4">
+            <RosterEditor
+              rows={form.borrowers}
+              onChange={(borrowers) => {
+                const primary = borrowers.find((b) => b.role === "PRIMARY") ?? borrowers[0];
+                onChange({ borrowers, borrowerId: primary?.borrowerId ?? "" });
+              }}
+              sanctionedAmount={form.sanctionedAmount}
+            />
+          </div>
+        )}
       </Card>
       )}
 
@@ -208,7 +224,9 @@ export function LoanMasterFields({
             onChange={(e) => onChange({ interestBasis: e.target.value })}
             required
           >
-            {INTEREST_BASIS_OPTIONS.map((o) => (
+            {/* Fixed Monthly reads the rate as per month, so it is not offered for new settings.
+                A loan already on it still shows it, until changed. */}
+            {INTEREST_BASIS_OPTIONS.filter((o) => o.value !== "FIXED_MONTHLY" || form.interestBasis === o.value).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>

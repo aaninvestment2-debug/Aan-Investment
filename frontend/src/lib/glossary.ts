@@ -12,7 +12,8 @@ export const FIGURE = {
   interestAccrued: "Interest accrued till today",
   totalPayable: "Total payable",
   overdue: "Overdue",
-  dpd: "DPD",
+  /** Always the maximum DPD reached in the month, never a separate live figure. See ledger/dpd.ts. */
+  dpd: "Max DPD",
   classification: "Classification",
   nextDue: "Next due",
   rate: "Interest rate",

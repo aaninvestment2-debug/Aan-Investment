@@ -117,17 +117,15 @@ describe("0003_ledger_entry_locking_and_audit_logs", () => {
   /**
    * That the project's own migrator applies all four files to an empty
    * database is covered by modules/ledger/ledgerLocking.test.ts, which starts
-   * every run from `migrateTestDb()`. What matters here is that 0003 is the
-   * last entry in the journal the migrator reads, so `npm run db:migrate`
-   * picks it up in order.
+   * every run from `migrateTestDb()`. What matters here is that 0003 is in
+   * the journal the migrator reads, at its place in the order, so
+   * `npm run db:migrate` picks it up in order.
    */
-  it("is the last migration in the journal", async () => {
+  it("is in the journal, in order", async () => {
     const journal = JSON.parse(await readFile("src/db/migrations/meta/_journal.json", "utf8")) as {
       entries: Array<{ idx: number; tag: string }>;
     };
-    const last = journal.entries[journal.entries.length - 1]!;
 
-    expect(last.tag).toBe("0003_ledger_entry_locking_and_audit_logs");
-    expect(last.idx).toBe(3);
+    expect(journal.entries[3]).toMatchObject({ idx: 3, tag: "0003_ledger_entry_locking_and_audit_logs" });
   });
 });

@@ -62,8 +62,48 @@ export function BorrowerPage() {
   const rows = loans.data?.data ?? [];
   const overdue = sum(rows, (l) => l.amountOverdue);
 
+  /** This borrower's own row on a loan — their role and their share of it. */
+  const participation = (l: Loan) => l.borrowers?.find((x) => x.borrowerId === borrowerId) ?? null;
+  const isJoint = rows.some((l) => (l.borrowers?.length ?? 1) > 1);
+
   const columns: Column<Loan>[] = [
     { key: "loan", header: "Loan", render: (l) => <span className="font-semibold text-slate-900">{l.loanAccountNumber}</span> },
+    {
+      key: "role",
+      header: "Role",
+      render: (l) => {
+        const p = participation(l);
+        if (!p) return <span className="text-slate-400">—</span>;
+        return p.role === "PRIMARY" ? (
+          <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-medium text-white">
+            Primary
+          </span>
+        ) : (
+          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+            Joint
+          </span>
+        );
+      },
+    },
+    {
+      key: "share",
+      header: "Share",
+      align: "right",
+      render: (l) => {
+        const p = participation(l);
+        return p ? `${Number(p.sharePercent)}%` : <span className="text-slate-400">—</span>;
+      },
+    },
+    {
+      key: "allocated",
+      header: "Allocated principal",
+      align: "right",
+      render: (l) => {
+        const p = participation(l);
+        return p ? formatCurrency(p.allocatedPrincipal) : <span className="text-slate-400">—</span>;
+      },
+      total: formatCurrency(sum(rows, (l) => participation(l)?.allocatedPrincipal ?? 0)),
+    },
     {
       key: "principal",
       header: FIGURE.principalOutstanding,
@@ -97,6 +137,43 @@ export function BorrowerPage() {
     { key: "classification", header: FIGURE.classification, render: (l) => <Badge status={l.classification} /> },
     { key: "status", header: "Status", render: (l) => <Badge status={l.status} /> },
   ];
+
+  /* On a joint loan the figures above are the loan's, not this borrower's.
+     Their own are one click away: their ledger, their obligations, their DPD. */
+  if (isJoint) {
+    columns.push({
+      key: "their-figures",
+      header: "Their figures",
+      align: "right",
+      render: (l) =>
+        (l.borrowers?.length ?? 1) > 1 ? (
+          <span onClick={(e) => e.stopPropagation()}>
+            <Link
+              to={`/loans/${l.id}?tab=ledger&borrowerId=${borrowerId}`}
+              className="text-xs font-medium text-accent hover:underline"
+            >
+              Ledger
+            </Link>
+            <span className="mx-1.5 text-slate-300">·</span>
+            <Link
+              to={`/loans/${l.id}?tab=schedule&borrowerId=${borrowerId}`}
+              className="text-xs font-medium text-accent hover:underline"
+            >
+              Schedule
+            </Link>
+            <span className="mx-1.5 text-slate-300">·</span>
+            <Link
+              to={`/loans/${l.id}?tab=dpd&borrowerId=${borrowerId}`}
+              className="text-xs font-medium text-accent hover:underline"
+            >
+              DPD
+            </Link>
+          </span>
+        ) : (
+          <span className="text-slate-400">—</span>
+        ),
+    });
+  }
 
   return (
     <div>
@@ -137,6 +214,15 @@ export function BorrowerPage() {
         <MoneyStrip
           figures={[
             { label: "Loans", value: String(rows.length) },
+            ...(isJoint
+              ? [
+                  {
+                    label: "Allocated principal",
+                    value: formatCurrency(sum(rows, (l) => participation(l)?.allocatedPrincipal ?? 0)),
+                    note: "Their share of what has been sanctioned",
+                  },
+                ]
+              : []),
             { label: FIGURE.disbursed, value: formatCurrency(sum(rows, (l) => l.snapshot.totalDisbursed)) },
             { label: FIGURE.principalOutstanding, value: formatCurrency(sum(rows, (l) => l.snapshot.principalOutstanding)) },
             { label: FIGURE.totalPayable, value: formatCurrency(sum(rows, (l) => l.snapshot.totalPayable)) },
@@ -157,7 +243,15 @@ export function BorrowerPage() {
           {loans.isLoading && <LoadingState label="Loading loans..." />}
           {loans.data && rows.length === 0 && <EmptyState message="This borrower has no loans yet." />}
           {rows.length > 0 && (
-            <Table columns={columns} rows={rows} rowKey={(l) => l.id} onRowClick={(l) => navigate(`/loans/${l.id}`)} />
+            <>
+              <Table columns={columns} rows={rows} rowKey={(l) => l.id} onRowClick={(l) => navigate(`/loans/${l.id}`)} />
+              {isJoint && (
+                <p className="mt-2 text-xs text-slate-500">
+                  Outstanding, overdue and DPD above are the loan's as a whole. On a joint loan this borrower carries
+                  their own share of it — open their ledger for their own figures.
+                </p>
+              )}
+            </>
           )}
         </>
       )}

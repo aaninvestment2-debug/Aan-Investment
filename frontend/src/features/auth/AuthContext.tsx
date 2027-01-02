@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { setAccessToken } from "../../lib/api";
+import { ApiError, setAccessToken, setUnauthorizedHandler } from "../../lib/api";
 import { clearAllDrafts } from "../../hooks/useAutosaveDraft";
 import { getCurrentUser, login as loginRequest, logout as logoutRequest } from "./api";
 import type { LoginInput, PublicUser } from "./types";
@@ -28,10 +28,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<PublicUser | null>(null);
 
   useEffect(() => {
+    // Session expired or revoked mid-use → back to the login page. Drafts are
+    // kept: they exist so work survives exactly this.
+    setUnauthorizedHandler(() => {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      setAccessToken(null);
+      setUser(null);
+      setStatus("unauthenticated");
+    });
+
     const token = localStorage.getItem(TOKEN_STORAGE_KEY);
     if (!token) {
       setStatus("unauthenticated");
-      return;
+      return () => setUnauthorizedHandler(null);
     }
     setAccessToken(token);
     getCurrentUser()
@@ -39,11 +48,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(currentUser);
         setStatus("authenticated");
       })
-      .catch(() => {
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
+      .catch((err) => {
+        // Only a 401 means the saved session is bad. An outage, timeout or
+        // network blip must not throw it away — the next reload retries it.
+        if (err instanceof ApiError && err.status === 401) localStorage.removeItem(TOKEN_STORAGE_KEY);
         setAccessToken(null);
         setStatus("unauthenticated");
       });
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   async function login(input: LoginInput): Promise<void> {

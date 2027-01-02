@@ -25,6 +25,19 @@ import { allocateLedger } from "./allocation";
  * clear the first, leave half the second (15 days) and all the third (30
  * days): 45 DPD, with 4 still overdue. With no part-payment the periods add
  * up to the age of the oldest uncleared obligation.
+ *
+ * What the application reports is the MAXIMUM DPD: over any window of days —
+ * a calendar month, on the DPD History grid — the highest DPD the ledger
+ * reached on any day in it, even if the borrower cleared the overdue
+ * afterwards. Interest due on 30 June and paid on 4 July reads 0 for June
+ * and 4 for July. There is one DPD figure, not a live one and a historical
+ * one: the loan snapshot shows the current month's maximum, which is the
+ * same cell the grid shows. See computeMaxDpd at the foot of this file.
+ *
+ * computeDpdAsOf stays the single-day measurement it has always been, and
+ * every money figure — amount overdue, oldest overdue due date — still comes
+ * from it, as at the date asked for. Taking a maximum changes days, never
+ * rupees.
  */
 
 /** RBI-style NBFC delinquency bucket, derived from DPD. */
@@ -133,4 +146,88 @@ export function computeDpdAsOf(entries: LedgerEntryRow[], asOf: string): DpdAsOf
   const dpdDays = Math.max(Math.ceil(proportionalDpd - DPD_EPSILON), 0);
 
   return { dpdDays, classification: classifyByDpd(dpdDays), amountOverdue, oldestOverdueDueDate };
+}
+
+/* ------------------------------------------------------------------ */
+/* MAXIMUM DPD — the one figure the application shows                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The DPD the ledger stood at on `day`, before anything posted that day is
+ * credited to it.
+ *
+ * A receipt dated 4 July settles interest that fell due on 30 June four days
+ * late, so on 4 July the account was four days past due. Crediting that
+ * receipt before measuring would erase those four days and report 0, which
+ * is exactly what month-end sampling used to hide. Measuring the day from
+ * the entries dated strictly before it keeps the lateness on the record.
+ *
+ * Nothing posted on `day` itself counts — neither a receipt that settles an
+ * obligation nor an Interest journal that creates one. That is the same
+ * convention computeDpdAsOf already applies to an obligation falling due on
+ * the as-of date: it has had no day in which to be paid.
+ */
+export function computeDpdOnDay(entries: LedgerEntryRow[], day: string): DpdAsOf {
+  return computeDpdAsOf(
+    entries.filter((e) => e.entryDate < day),
+    day,
+  );
+}
+
+/** The highest DPD a ledger reached across a window of days, and when. */
+export interface MaxDpd {
+  /** Highest DPD reached between `from` and `to`, both included. */
+  dpdDays: number;
+  /** The bucket that peak falls in. */
+  classification: LoanClassification;
+  /** The day it peaked, or null when nothing was past due on any day of the window. */
+  peakDate: string | null;
+  /** What was still overdue on the peak day, in rupees. */
+  amountOverdueAtPeak: number;
+  /** The oldest obligation still unpaid on the peak day. */
+  oldestOverdueDueDate: string | null;
+}
+
+const NO_DPD: MaxDpd = {
+  dpdDays: 0,
+  classification: "STD",
+  peakDate: null,
+  amountOverdueAtPeak: 0,
+  oldestOverdueDueDate: null,
+};
+
+/**
+ * The maximum DPD the ledger reached on any day from `from` to `to`, both
+ * included — the figure the DPD History grid shows for a calendar month.
+ *
+ * Every day in the window need not be measured. Between two posting dates
+ * the obligations and their unpaid remainders are fixed, and only the latest
+ * overdue obligation's period lengthens, so the DPD is non-decreasing day by
+ * day. Each such stretch therefore peaks on the day the next entry lands —
+ * measured before that entry is credited — or on `to`. Those are the only
+ * days worth measuring, and measuring them gives the exact maximum, not an
+ * approximation of it.
+ */
+export function computeMaxDpd(entries: LedgerEntryRow[], from: string, to: string): MaxDpd {
+  if (from > to) return NO_DPD;
+
+  const candidates = new Set<string>([from, to]);
+  for (const e of entries) {
+    if (e.entryDate > from && e.entryDate < to) candidates.add(e.entryDate);
+  }
+
+  let peak = NO_DPD;
+  for (const day of [...candidates].sort()) {
+    const onDay = computeDpdOnDay(entries, day);
+    if (onDay.dpdDays > peak.dpdDays) {
+      peak = {
+        dpdDays: onDay.dpdDays,
+        classification: onDay.classification,
+        peakDate: day,
+        amountOverdueAtPeak: onDay.amountOverdue,
+        oldestOverdueDueDate: onDay.oldestOverdueDueDate,
+      };
+    }
+  }
+  return peak;
 }

@@ -2,17 +2,32 @@ import { Router } from "express";
 import { validate } from "../../middleware/validate";
 import { authenticate } from "../auth/auth.middleware";
 import { authorize } from "../auth/authorize.middleware";
-import { loanIdParamSchema, createEntrySchema, entryIdParamSchema, updateEntrySchema } from "./ledger.validators";
+import {
+  loanIdParamSchema,
+  createEntrySchema,
+  createTransactionSchema,
+  entryIdParamSchema,
+  ledgerScopeQuerySchema,
+  updateEntrySchema,
+} from "./ledger.validators";
 import * as controller from "./ledger.controller";
 
 /**
  * ledgerRouter — mounted at /ledger. Every route is scoped to one LOAN account.
  *  GET    /:loanId                     full ledger + computed running balances (self-heals missing month-end journals)
- *  POST   /:loanId/entries             record a manual Payment or Receipt
+ *  POST   /:loanId/entries             record a manual Payment or Receipt, against one borrower
+ *  POST   /:loanId/transactions        record a loan-level event, split across the loan's borrowers
  *  PATCH  /:loanId/entries/:entryId    edit a hand-recorded Payment or Receipt
  *  DELETE /:loanId/entries/:entryId    remove a hand-recorded Payment or Receipt
  *  GET    /:loanId/settings            the interest configuration this ledger is accruing at — read-only
- *  GET    /:loanId/dpd                 month-by-month DPD history for this loan — read-only
+ *  GET    /:loanId/dpd                 month-by-month DPD history — read-only
+ *  GET    /:loanId/schedules           what each borrower owes month by month — read-only
+ *
+ * The ledger and DPD reads take an optional `?borrowerId=`: with it, that
+ * borrower's own ledger or DPD; without it, the loan's consolidated view. They
+ * read the same rows either way — a borrower's ledger is a filter over the
+ * loan's, never a second copy of it — so the two cannot disagree and no entry
+ * is counted twice.
  *
  * The two editing routes change a loan's money, so they carry the same
  * `loan:update` grant the Loan module's own edit route does. They reach only a
@@ -30,8 +45,22 @@ export const ledgerRouter = Router();
 ledgerRouter.get(
   "/:loanId",
   authenticate,
-  validate({ params: loanIdParamSchema }),
+  validate({ params: loanIdParamSchema, query: ledgerScopeQuerySchema }),
   controller.getLedger
+);
+
+ledgerRouter.get(
+  "/:loanId/schedules",
+  authenticate,
+  validate({ params: loanIdParamSchema }),
+  controller.getSchedules
+);
+
+ledgerRouter.post(
+  "/:loanId/transactions",
+  authenticate,
+  validate({ params: loanIdParamSchema, body: createTransactionSchema }),
+  controller.createTransaction
 );
 
 ledgerRouter.post(
@@ -67,6 +96,6 @@ ledgerRouter.get(
 ledgerRouter.get(
   "/:loanId/dpd",
   authenticate,
-  validate({ params: loanIdParamSchema }),
+  validate({ params: loanIdParamSchema, query: ledgerScopeQuerySchema }),
   controller.getDpdHistory
 );

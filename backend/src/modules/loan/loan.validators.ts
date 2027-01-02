@@ -12,6 +12,7 @@ import {
     repaymentTypeEnum,
     loanStatusEnum,
 } from "../../db/schema";
+import { loanBorrowerRosterSchema } from "../loan-borrower/loan-borrower.validators";
 import {
     DEFAULT_LIMIT,
     DEFAULT_PAGE,
@@ -172,6 +173,39 @@ export const assertOtherSecurityType = (
     }
 };
 
+/**
+ * A loan must say who it is for, exactly once.
+ *
+ * Either `borrowerId` (an individual loan) or `borrowers` (a roster). Both is
+ * fine only when they name the same primary borrower — anything else is two
+ * answers to one question, and guessing which was meant is how a loan ends up
+ * attributed to the wrong person.
+ */
+export const assertBorrowerSelection = (
+    data: { borrowerId?: string | undefined; borrowers?: { borrowerId: string; role: "PRIMARY" | "JOINT" }[] | undefined },
+    ctx: z.RefinementCtx,
+): void => {
+    if (!data.borrowers || data.borrowers.length === 0) {
+        if (!data.borrowerId) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["borrowerId"],
+                message: "is required — name the borrower, or send a borrowers roster for a joint loan",
+            });
+        }
+        return;
+    }
+
+    const primary = data.borrowers.find((b) => b.role === "PRIMARY");
+    if (primary && data.borrowerId && data.borrowerId !== primary.borrowerId) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["borrowerId"],
+            message: "does not match the primary borrower in the roster",
+        });
+    }
+};
+
 /* ------------------------------------------------------------------ */
 /* Create                                                              */
 /* ------------------------------------------------------------------ */
@@ -183,7 +217,20 @@ export const createLoanSchema = z
             .trim()
             .min(1, "is required")
             .max(50, "must be at most 50 characters"),
-        borrowerId: uuid,
+
+        /* ── Who the loan is for ──
+
+           An INDIVIDUAL loan sends `borrowerId`, as it always has. A JOINT
+           loan sends `borrowers`: the whole roster, one PRIMARY among them,
+           shares totalling exactly 100%. Sending both is allowed only when
+           they agree about who the primary borrower is, so the two can never
+           describe different loans.
+
+           There is no "is this a joint loan?" flag. The roster is the fact; a
+           flag beside it could only ever contradict it. */
+        borrowerId: uuid.optional(),
+        borrowers: loanBorrowerRosterSchema.optional(),
+
         loanType: loanTypeSchema,
         securityType: securityTypeSchema.optional(),
         otherSecurityType: z.string().trim().max(255).optional(),
@@ -236,6 +283,7 @@ export const createLoanSchema = z
         assertLoanInvariants(data, ctx);
         assertOtherSecurityType(data, ctx);
         assertCollateralPair(data, ctx);
+        assertBorrowerSelection(data, ctx);
     });
 
 /* ------------------------------------------------------------------ */
