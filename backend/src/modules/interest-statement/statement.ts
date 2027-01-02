@@ -16,8 +16,15 @@ import type { InterestBasis } from "../interest/interest.types";
 import type { LedgerEntryRow } from "../ledger/ledger.repository";
 
 export type Frequency = "MONTHLY" | "QUARTERLY";
-/** LOAN_BASIS: the loan's stored day-count basis. CALENDAR_MONTH: a full month is exactly one month's interest. ACTUAL_365: every day is 1/365 of a year. */
-export type Method = "LOAN_BASIS" | "CALENDAR_MONTH" | "ACTUAL_365";
+/** LOAN_BASIS: the loan's stored day-count basis. CALENDAR_MONTH: a full month is exactly one month's interest. The others apply that formula whatever the loan's basis. */
+export type Method = "LOAN_BASIS" | "CALENDAR_MONTH" | "ACTUAL_365" | "ACTUAL_360" | "MONTHLY_30";
+
+/** The basis a chosen formula applies; the other methods keep the loan's own. */
+const CHOSEN_BASIS: Partial<Record<Method, InterestBasis>> = {
+  ACTUAL_365: "ACTUAL_365",
+  ACTUAL_360: "ACTUAL_360",
+  MONTHLY_30: "MONTHLY_RATE_ACTUAL_30",
+};
 
 export interface RateRevision {
   annualRate: string | number;
@@ -145,7 +152,7 @@ function walk(input: StatementInput, principalOn: (day: string) => number, from:
     const annualRate = Number(rate.annualRate);
     const principal = principalOn(day);
     const calendar = input.method === "CALENDAR_MONTH";
-    const basis = input.method === "ACTUAL_365" ? "ACTUAL_365" : rate.interestBasis;
+    const basis = CHOSEN_BASIS[input.method] ?? rate.interestBasis;
     const divisor = calendar ? daysInMonth(day) : DIVISOR[basis];
     const daily = calendar ? annualRate / 12 / 100 / divisor : getDailyRateFraction(basis, annualRate);
     const tdsRate = Number(rate.tdsRatePercent);
