@@ -224,7 +224,9 @@ export function LoanMasterFields({
             onChange={(e) => onChange({ interestBasis: e.target.value })}
             required
           >
-            {INTEREST_BASIS_OPTIONS.map((o) => (
+            {/* Fixed Monthly reads the rate as per month, so it is not offered for new settings.
+                A loan already on it still shows it, until changed. */}
+            {INTEREST_BASIS_OPTIONS.filter((o) => o.value !== "FIXED_MONTHLY" || form.interestBasis === o.value).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>

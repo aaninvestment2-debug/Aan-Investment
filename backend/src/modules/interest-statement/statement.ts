@@ -102,12 +102,21 @@ export function periodOf(iso: string, frequency: Frequency): { label: string; st
   };
 }
 
-/** The revision in force on a day; a day before all of them takes the earliest. */
-function rateOn(rates: RateRevision[], iso: string): RateRevision {
+/**
+ * The revisions that still count, oldest first. One replaced by a later save
+ * with the same effective date is dropped: it was a correction.
+ */
+export function effectiveRates(rates: RateRevision[]): RateRevision[] {
   const ordered = [...rates].sort(
     (a, b) =>
       a.effectiveFrom.localeCompare(b.effectiveFrom) || (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0),
   );
+  return ordered.filter((r, i) => ordered[i + 1]?.effectiveFrom !== r.effectiveFrom);
+}
+
+/** The revision in force on a day; a day before all of them takes the earliest. */
+function rateOn(rates: RateRevision[], iso: string): RateRevision {
+  const ordered = effectiveRates(rates);
   return ordered.filter((r) => r.effectiveFrom <= iso).pop() ?? ordered[0]!;
 }
 

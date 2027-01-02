@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LedgerEntryRow } from "../ledger/ledger.repository";
-import { computeStatement, periodOf, type RateRevision, type StatementInput } from "./statement";
+import { computeStatement, effectiveRates, periodOf, type RateRevision, type StatementInput } from "./statement";
 
 const row = (id: string, entryDate: string, vchType: string, amount: number, extra = {}) =>
   ({
@@ -103,5 +103,24 @@ describe("request limits", () => {
     const { querySchema } = await import("./statement.routes");
     expect(querySchema.safeParse({ asOf: "9999-12-31" }).success).toBe(false);
     expect(querySchema.safeParse({ asOf: "2027-03-31" }).success).toBe(true);
+  });
+});
+
+describe("replaced settings", () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 0, n));
+  const fixed = (n: number): RateRevision => ({ ...rate, interestBasis: "FIXED_MONTHLY", createdAt: at(n) });
+  const monthly = (n: number): RateRevision => ({ ...rate, createdAt: at(n) });
+
+  it("ignores a Fixed Monthly setting replaced from the same date, also for earlier days", () => {
+    const rates = [monthly(2), fixed(1)];
+    expect(effectiveRates(rates)).toEqual([monthly(2)]);
+    // The payment predates the effective date of 30 Sept 2025.
+    expect(month(run({ rates }), "Sep 2025").calculated).toBe(2_200_000 * 0.001 * 11);
+  });
+
+  it("keeps it when it was switched back to, or still covers an earlier date", () => {
+    expect(effectiveRates([fixed(1), monthly(2), fixed(3)])).toEqual([fixed(3)]);
+    const earlier = { ...fixed(1), effectiveFrom: "2025-01-01" };
+    expect(effectiveRates([monthly(2), earlier]).map((r) => r.interestBasis)).toContain("FIXED_MONTHLY");
   });
 });

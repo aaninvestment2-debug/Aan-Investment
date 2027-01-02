@@ -6,7 +6,7 @@ import { BadRequestError, NotFoundError } from "../../common/errors";
 import { db, interestConfigs, loans } from "../../db";
 import { getEntriesForLoan } from "../ledger/ledger.repository";
 import * as loanBorrowerRepository from "../loan-borrower/loan-borrower.repository";
-import { computeStatement, type Frequency, type Method } from "./statement";
+import { computeStatement, effectiveRates, type Frequency, type Method } from "./statement";
 
 export interface StatementQuery {
   borrowerId?: string;
@@ -45,7 +45,7 @@ export async function getStatement(loanId: string, query: StatementQuery) {
   const blocked =
     rates.length === 0
       ? "This loan has no interest configuration."
-      : rates.some((r) => r.interestBasis === "FIXED_MONTHLY")
+      : effectiveRates(rates).some((r) => r.interestBasis === "FIXED_MONTHLY")
         ? "This loan uses Fixed Monthly Interest, which reads the stored rate as a monthly rate. " +
           "Confirm the rate before relying on any calculation."
         : null;
