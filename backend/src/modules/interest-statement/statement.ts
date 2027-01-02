@@ -16,8 +16,8 @@ import type { InterestBasis } from "../interest/interest.types";
 import type { LedgerEntryRow } from "../ledger/ledger.repository";
 
 export type Frequency = "MONTHLY" | "QUARTERLY";
-/** LOAN_BASIS: the loan's stored day-count basis. CALENDAR_MONTH: a full month is exactly one month's interest. */
-export type Method = "LOAN_BASIS" | "CALENDAR_MONTH";
+/** LOAN_BASIS: the loan's stored day-count basis. CALENDAR_MONTH: a full month is exactly one month's interest. ACTUAL_365: every day is 1/365 of a year. */
+export type Method = "LOAN_BASIS" | "CALENDAR_MONTH" | "ACTUAL_365";
 
 export interface RateRevision {
   annualRate: string | number;
@@ -102,12 +102,21 @@ export function periodOf(iso: string, frequency: Frequency): { label: string; st
   };
 }
 
-/** The revision in force on a day; a day before all of them takes the earliest. */
-function rateOn(rates: RateRevision[], iso: string): RateRevision {
+/**
+ * The revisions that still count, oldest first. One replaced by a later save
+ * with the same effective date is dropped: it was a correction.
+ */
+export function effectiveRates(rates: RateRevision[]): RateRevision[] {
   const ordered = [...rates].sort(
     (a, b) =>
       a.effectiveFrom.localeCompare(b.effectiveFrom) || (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0),
   );
+  return ordered.filter((r, i) => ordered[i + 1]?.effectiveFrom !== r.effectiveFrom);
+}
+
+/** The revision in force on a day; a day before all of them takes the earliest. */
+function rateOn(rates: RateRevision[], iso: string): RateRevision {
+  const ordered = effectiveRates(rates);
   return ordered.filter((r) => r.effectiveFrom <= iso).pop() ?? ordered[0]!;
 }
 
@@ -136,12 +145,11 @@ function walk(input: StatementInput, principalOn: (day: string) => number, from:
     const annualRate = Number(rate.annualRate);
     const principal = principalOn(day);
     const calendar = input.method === "CALENDAR_MONTH";
-    const divisor = calendar ? daysInMonth(day) : DIVISOR[rate.interestBasis];
-    const daily = calendar
-      ? annualRate / 12 / 100 / divisor
-      : getDailyRateFraction(rate.interestBasis, annualRate);
+    const basis = input.method === "ACTUAL_365" ? "ACTUAL_365" : rate.interestBasis;
+    const divisor = calendar ? daysInMonth(day) : DIVISOR[basis];
+    const daily = calendar ? annualRate / 12 / 100 / divisor : getDailyRateFraction(basis, annualRate);
     const tdsRate = Number(rate.tdsRatePercent);
-    const key = [principal, annualRate, rate.interestBasis, divisor, tdsRate, calendar ? day.slice(0, 7) : ""].join("|");
+    const key = [principal, annualRate, basis, divisor, tdsRate, calendar ? day.slice(0, 7) : ""].join("|");
 
     const last = stretches[stretches.length - 1];
     if (last && last.key === key) {
@@ -151,7 +159,7 @@ function walk(input: StatementInput, principalOn: (day: string) => number, from:
     } else {
       stretches.push({
         key, from: day, to: day, days: 1, principal, annualRate,
-        basis: rate.interestBasis, divisor, raw: principal * daily, tdsRate,
+        basis, divisor, raw: principal * daily, tdsRate,
       });
     }
   }

@@ -235,6 +235,7 @@ export function InterestCalculationTab({ loanId }: { loanId: string }) {
           <select className={control} value={method} onChange={(e) => setMethod(e.target.value)}>
             <option value="LOAN_BASIS">Loan's basis, actual days</option>
             <option value="CALENDAR_MONTH">Full month = one month's interest</option>
+            <option value="ACTUAL_365">Actual days ÷ 365</option>
           </select>
         </label>
         <label className="flex flex-col gap-1">
