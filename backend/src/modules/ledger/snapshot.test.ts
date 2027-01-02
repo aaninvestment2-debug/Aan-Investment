@@ -5,6 +5,7 @@ import type { LedgerEntryRow } from "./ledger.repository";
 import type { LedgerVchType } from "./ledger.types";
 import { computeDpdAsOf } from "./dpd";
 import { computeLoanSnapshot } from "./snapshot";
+import { allocateLedger } from "./allocation";
 import { ledgerCashFlows } from "./cashFlows";
 
 /**
@@ -50,6 +51,17 @@ function toEntries(loanId: string, rows: FixtureRow[]): LedgerEntryRow[] {
   return rows.map((r) => row(loanId, r.date, r.type, r.debit, r.credit));
 }
 
+/** The same ledger with all money left over approved as principal repayment. */
+function approvedAsRepayment(entries: LedgerEntryRow[]): LedgerEntryRow[] {
+  const approved = entries.map((e) => ({ ...e }));
+  // One at a time, oldest first: an approval changes what later receipts leave over.
+  for (const entry of approved) {
+    const left = allocateLedger(approved).receipts.get(entry.id)?.advance ?? 0;
+    if (left > 0) entry.split = { principalAmount: String(left), advanceAmount: "0" };
+  }
+  return approved;
+}
+
 const ledgers = Object.entries(gaf as Record<string, FixtureRow[]>);
 
 describe.each(ledgers)("GAF %s", (name, rows) => {
@@ -68,8 +80,16 @@ describe.each(ledgers)("GAF %s", (name, rows) => {
     });
   });
 
-  it("closes at zero on 6-Aug-2026 with nothing owed", () => {
+  it("leaves principal standing until its repayments are approved", () => {
     const snapshot = computeLoanSnapshot(entries, "2026-08-06");
+    expect(snapshot.closingBalance).toBe(0);
+    expect(snapshot.principalOutstanding).toBeGreaterThan(0);
+    expect(snapshot.advanceHeld).toBeGreaterThan(0);
+    expect(snapshot.amountOverdue).toBe(0);
+  });
+
+  it("closes at zero on 6-Aug-2026 with nothing owed", () => {
+    const snapshot = computeLoanSnapshot(approvedAsRepayment(entries), "2026-08-06");
     expect(snapshot.closingBalance).toBe(0);
     expect(snapshot.principalOutstanding).toBe(0);
     expect(snapshot.interestOutstanding).toBe(0);
@@ -101,7 +121,7 @@ describe.each(ledgers)("GAF %s", (name, rows) => {
 
 describe("GAF ledgerA on 31-Mar-2026", () => {
   const entries = toEntries("A", (gaf as Record<string, FixtureRow[]>).ledgerA!);
-  const snapshot = computeLoanSnapshot(entries, "2026-03-31");
+  const snapshot = computeLoanSnapshot(approvedAsRepayment(entries), "2026-03-31");
 
   it("splits the balance into the ₹4,10,15,000 principal the sheet charges interest on, plus unpaid interest", () => {
     expect(snapshot.closingBalance).toBe(42952958);

@@ -64,7 +64,7 @@ export interface LedgerBalanceEvent {
 ============================================================ */
 
 export interface BalanceBifurcation {
-  /** Principal outstanding. Negative only when receipts have paid back more than was lent. */
+  /** Principal outstanding. Negative only when more has been approved as repaid than was lent. */
   principal: number;
   /** Unpaid net interest per accrual month, oldest first. Months fully paid are left out. */
   interest: Array<{
@@ -72,9 +72,16 @@ export interface BalanceBifurcation {
     month: string;
     amount: number;
   }>;
+  /** Advance interest held, approved or awaiting approval. Comes off the parts above to give the balance. */
+  advance: number;
+  /** The part of `advance` nobody has approved yet. Approved money is counted as used first. */
+  advancePending: number;
 }
 
-/** How one Receipt was appropriated: interest oldest month first, then principal with whatever is left. */
+/**
+ * How one Receipt was appropriated: interest oldest month first, and whatever
+ * is left held as advance interest unless approved as principal.
+ */
 export interface ReceiptAllocation {
   interest: Array<{
     month: string;
@@ -82,7 +89,12 @@ export interface ReceiptAllocation {
     /** True when this receipt finished paying off the month. */
     cleared: boolean;
   }>;
+  /** Approved as principal repayment. */
   principal: number;
+  /** Held as advance interest. */
+  advance: number;
+  /** Where the money left over stands. Null when nothing was left over. */
+  approval: "PENDING" | "APPROVED" | null;
 }
 
 /* ============================================================

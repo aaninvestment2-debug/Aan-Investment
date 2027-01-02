@@ -122,12 +122,16 @@ export function EntryForm({
     setIsSaving(true);
     try {
       if (isEditing) {
-        await updateEntry(loanId, entry.id, patch!);
+        const result = await updateEntry(loanId, entry.id, patch!);
         // What is now saved is what the next edit is measured against.
         setInitial({ ...form, amount: String(parsedAmount) });
-        setSaved("Entry updated. Every figure on the loan has been recalculated.");
+        setSaved(
+          result.pendingChangeRequest
+            ? "Sent for approval. Nothing changes until it is approved."
+            : "Entry updated. Every figure on the loan has been recalculated.",
+        );
       } else {
-        await createEntry(loanId, {
+        const result = await createEntry(loanId, {
           entryDate: form.entryDate,
           vchType: form.vchType,
           amount: parsedAmount,
@@ -135,6 +139,7 @@ export function EntryForm({
           borrowerId: form.borrowerId || undefined,
         });
         setForm(blankState(defaultBorrowerId ?? ""));
+        if (result.pendingChangeRequest) setSaved("Sent for approval. It appears in the ledger once approved.");
       }
       onSaved();
     } catch (err) {

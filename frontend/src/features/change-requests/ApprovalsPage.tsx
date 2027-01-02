@@ -18,6 +18,8 @@ import {
   rejectChangeRequest,
 } from "./api";
 import { ChangeRequestDetailModal } from "./ChangeRequestDetailModal";
+import { PendingSplits } from "./PendingSplits";
+import { useAuth } from "../auth/AuthContext";
 import { ENTITY_TYPE_LABELS, type ChangeRequest, type ChangeRequestEntityType, type ChangeRequestStatus } from "./types";
 
 const ENTITY_TYPE_OPTIONS: ChangeRequestEntityType[] = [
@@ -30,6 +32,8 @@ const ENTITY_TYPE_OPTIONS: ChangeRequestEntityType[] = [
 
 export function ApprovalsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const isAdmin = !!user?.roles.includes("ADMIN");
 
   const [status, setStatus] = useState<ChangeRequestStatus>("PENDING");
   const [entityType, setEntityType] = useState<ChangeRequestEntityType | "">("");
@@ -43,7 +47,8 @@ export function ApprovalsPage() {
     queryFn: () => listPendingChangeRequests(filters),
   });
 
-  const { data: users } = useQuery({ queryKey: ["admin-users"], queryFn: listUsers });
+  // Only an admin may read the user list; others see the requester's id.
+  const { data: users } = useQuery({ queryKey: ["admin-users"], queryFn: listUsers, enabled: isAdmin });
   const userNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const u of users ?? []) map.set(u.id, `${u.firstName} ${u.lastName ?? ""}`.trim());
@@ -162,7 +167,9 @@ export function ApprovalsPage() {
 
   return (
     <div>
-      <PageHeader title="Approvals" description="Money-related changes employees have submitted, pending your review." />
+      <PageHeader title="Approvals" description="Money-related changes pending your review." />
+
+      <PendingSplits />
 
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -211,6 +218,11 @@ export function ApprovalsPage() {
         </div>
       </Card>
 
+      {(approveOne.error ?? rejectOne.error) && (
+        <div className="mb-3">
+          <ErrorState message={(approveOne.error ?? rejectOne.error)!.message} />
+        </div>
+      )}
       {isLoading && <LoadingState label="Loading change requests..." />}
       {isError && <ErrorState message={error instanceof Error ? error.message : "Failed to load change requests."} />}
       {!isLoading && rows.length === 0 && <EmptyState message="Nothing here." />}

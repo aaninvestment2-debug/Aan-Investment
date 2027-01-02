@@ -37,6 +37,12 @@ export const createEntrySchema = z.object({
   borrowerId: z.string().uuid().optional(),
 });
 
+/** What is approved for one entry's left-over money. The two must add up to it. */
+export const splitSchema = z.object({
+  principalAmount: z.coerce.number().nonnegative(),
+  advanceAmount: z.coerce.number().nonnegative(),
+});
+
 /**
  * A loan-level money event, split across the loan's borrowers.
  *

@@ -9,6 +9,7 @@ import { FIGURE } from "../../../lib/glossary";
 import { deleteEntry, getLedger } from "../../ledger/api";
 import { EntryForm } from "../../ledger/components/EntryForm";
 import { LedgerTable } from "../../ledger/components/LedgerTable";
+import { SplitForm } from "../../ledger/components/SplitForm";
 import { TransactionForm } from "../../ledger/components/TransactionForm";
 import type { LedgerEntry } from "../../ledger/types";
 import { BorrowerScopeSelect, useBorrowerScope } from "../../loan-borrowers/components/BorrowerScope";
@@ -85,6 +86,7 @@ export function LoanLedgerTab({ loanId }: { loanId: string }) {
   const [scope, setScope] = useBorrowerScope();
   const [editing, setEditing] = useState<LedgerEntry | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [approving, setApproving] = useState<LedgerEntry | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -124,9 +126,13 @@ export function LoanLedgerTab({ loanId }: { loanId: string }) {
     setNotice(null);
     setDeletingId(entry.id);
     try {
-      await deleteEntry(loanId, entry.id);
+      const result = await deleteEntry(loanId, entry.id);
       if (editing?.id === entry.id) setEditing(null);
-      setNotice(`Vch No. ${entry.vchNo} removed. Every figure on the loan has been recalculated.`);
+      setNotice(
+        result.pendingChangeRequest
+          ? `Removing Vch No. ${entry.vchNo} has been sent for approval. Nothing changes until it is approved.`
+          : `Vch No. ${entry.vchNo} removed. Every figure on the loan has been recalculated.`,
+      );
       refresh();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : "Could not remove the entry.");
@@ -196,6 +202,21 @@ export function LoanLedgerTab({ loanId }: { loanId: string }) {
         </div>
       )}
       {actionError && <ErrorState message={actionError} />}
+      {approving?.allocation && (
+        <SplitForm
+          key={approving.id}
+          loanId={loanId}
+          entryId={approving.id}
+          title={`Vch No. ${approving.vchNo}`}
+          amount={Math.round((approving.allocation.principal + approving.allocation.advance) * 100) / 100}
+          onSaved={() => {
+            setApproving(null);
+            setNotice(`Approval saved for Vch No. ${approving.vchNo}.`);
+            refresh();
+          }}
+          onCancel={() => setApproving(null)}
+        />
+      )}
 
       {isLoading && <LoadingState label="Loading ledger..." />}
       {isError && <ErrorState message={error instanceof ApiError ? error.message : "Could not load the ledger."} />}
@@ -212,6 +233,12 @@ export function LoanLedgerTab({ loanId }: { loanId: string }) {
               window.scrollTo({ top: 0, behavior: "smooth" });
             },
             onDelete: handleDelete,
+            onApprove: (entry) => {
+              setActionError(null);
+              setNotice(null);
+              setApproving(entry);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            },
             editingId: editingEntry?.id ?? null,
             deletingId,
           }}

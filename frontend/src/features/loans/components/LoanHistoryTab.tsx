@@ -167,7 +167,7 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
             (result.loanStatus === "CLOSED" ? " The history pays the loan off, so it is now closed." : ""),
         );
       } else if (pendingChangeRequest) {
-        setPosted(`The history for ${who} has been sent to an admin for approval. It will appear under Posted history once it is approved.`);
+        setPosted(`The history for ${who} has been sent for approval. It will appear under Posted history once it is approved.`);
       }
       discard();
       refreshAll();
@@ -177,7 +177,7 @@ export function LoanHistoryTab({ loan }: { loan: Loan }) {
   const remove = useMutation({
     mutationFn: (importId: string) => removeImport(loan.id, importId),
     onSuccess: ({ pendingChangeRequest }) => {
-      setPosted(pendingChangeRequest ? "The removal has been sent to an admin for approval. The history stays until it is approved." : null);
+      setPosted(pendingChangeRequest ? "The removal has been sent for approval. The history stays until it is approved." : null);
       refreshAll();
     },
   });
