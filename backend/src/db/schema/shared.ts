@@ -407,6 +407,20 @@ export const entityStatusEnum = pgEnum("entity_status", [
 ]);
 
 /* ============================================================
+   LOAN BORROWER ROLE
+
+   Which part a borrower takes on a loan they are party to. Every
+   loan has exactly one PRIMARY — enforced by a partial unique
+   index on loan_borrowers, not by code alone — and an individual
+   loan is simply one with no JOINT rows beside it.
+============================================================ */
+
+export const loanBorrowerRoleEnum = pgEnum("loan_borrower_role", [
+    "PRIMARY",
+    "JOINT",
+]);
+
+/* ============================================================
    COMMON MONEY COLUMN
 ============================================================ */
 

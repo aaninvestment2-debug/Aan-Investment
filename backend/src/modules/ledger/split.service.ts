@@ -89,19 +89,28 @@ export interface PendingSplit {
 
 /** Every entry, across all loans, whose left-over money nobody has approved yet — imported history included. */
 export async function listPendingSplits(): Promise<PendingSplit[]> {
-  const loans = await getLoansWithCredits();
-  const byLoan = new Map<string, LedgerEntryRow[]>(loans.map((l) => [l.loanId, []]));
+  const credited = await getLoansWithCredits();
+  const numbers = new Map(credited.map((c) => [c.loanId, c.loanAccountNumber]));
+  const names = new Map(credited.map((c) => [c.borrowerId, c.borrowerName]));
+  const byLoan = new Map<string, LedgerEntryRow[]>(credited.map((c) => [c.loanId, []]));
   for (const row of await getEntriesForLoans([...byLoan.keys()])) byLoan.get(row.loanId)!.push(row);
 
   const today = todayIso();
   const pending: PendingSplit[] = [];
-  for (const loan of loans) {
-    const entries = byLoan.get(loan.loanId)!;
+  for (const [loanId, entries] of byLoan) {
     const { receipts } = allocateLedger(entries);
     for (const e of entries) {
       const allocation = receipts.get(e.id);
       if (allocation?.approval !== "PENDING" || e.entryDate > today) continue;
-      pending.push({ ...loan, entryId: e.id, vchNo: e.vchNo, entryDate: e.entryDate, amount: allocation.advance });
+      pending.push({
+        loanId,
+        loanAccountNumber: numbers.get(loanId)!,
+        borrowerName: names.get(e.borrowerId) ?? "",
+        entryId: e.id,
+        vchNo: e.vchNo,
+        entryDate: e.entryDate,
+        amount: allocation.advance,
+      });
     }
   }
   return pending;

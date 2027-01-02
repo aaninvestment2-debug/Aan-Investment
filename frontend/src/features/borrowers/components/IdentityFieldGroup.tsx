@@ -85,7 +85,7 @@ export function IdentityFieldGroup({
         onOcrSuggestion={setSuggestion}
       />
 
-      {!hasFile && <p className="mt-1.5 text-xs text-slate-400">Upload a clear photo (JPG/PNG)</p>}
+      {!hasFile && <p className="mt-1.5 text-xs text-slate-400">Upload a clear document (JPG/PNG/PDF)</p>}
     </div>
   );
 }

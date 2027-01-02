@@ -12,18 +12,20 @@ vi.mock("../../db", async () => {
   return mockDbModule();
 });
 
-import { changeRequests, ledgerEntries, loans } from "../../db/schema";
+import { borrowers, changeRequests, ledgerEntries, loans } from "../../db/schema";
 import { seedLoan } from "../../test/seed";
 import { migrateTestDb, testDb } from "../../test/testDb";
 import { approveChangeRequest } from "../change-request/change-request.service";
-import { requestPostImport } from "../kpi-ledger/kpi-ledger.service";
+import { requestPostImports } from "../kpi-ledger/kpi-ledger.service";
 import type { ImportSheetInput } from "../kpi-ledger/kpi-ledger.types";
+import { createLoan } from "../loan/loan.service";
 import { allocateLedger } from "./allocation";
 import type { LedgerEntryRow } from "./ledger.repository";
 import {
   getLoanLedger,
   recordPaymentOrReceipt,
   requestDeleteLedgerEntry,
+  requestRecordLoanTransaction,
   requestRecordPaymentOrReceipt,
   requestUpdateLedgerEntry,
 } from "./ledger.service";
@@ -40,6 +42,7 @@ function row(entryDate: string, vchType: LedgerVchType, amount: number, principa
   return {
     id: `e${seq}`,
     loanId: "L",
+    borrowerId: "B",
     entryDate,
     vchType,
     vchNo: String(seq),
@@ -271,7 +274,7 @@ describe("approving what a receipt left over", () => {
       ],
     };
 
-    const queued = await requestPostImport(loanId, sheet, admin(userId));
+    const queued = await requestPostImports(loanId, [sheet], admin(userId));
     expect(queued.result).toBeNull();
     await approveChangeRequest(queued.pendingChangeRequest!.id, employee(userId));
     const before = await entriesOf(loanId);
@@ -290,5 +293,81 @@ describe("approving what a receipt left over", () => {
       .from(changeRequests)
       .where(and(eq(changeRequests.loanId, loanId), eq(changeRequests.status, "APPROVED")));
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe("joint loans", () => {
+  it("one borrower's early money never pays another's interest, and the parts add up to the loan", () => {
+    const of = (borrowerId: string, entry: LedgerEntryRow) => ({ ...entry, borrowerId });
+    const entries = [
+      of("A", row("2024-01-01", "PAYMENT", 600_000)),
+      of("B", row("2024-01-01", "PAYMENT", 400_000)),
+      of("A", row("2024-01-10", "RECEIPT", 30_000)),
+      of("A", row("2024-01-31", "JOURNAL_INTEREST", 12_000)),
+      of("B", row("2024-01-31", "JOURNAL_INTEREST", 8_000)),
+    ];
+    const loan = computeLoanSnapshot(entries, "2024-02-15");
+    const a = computeLoanSnapshot(entries.filter((e) => e.borrowerId === "A"), "2024-02-15");
+    const b = computeLoanSnapshot(entries.filter((e) => e.borrowerId === "B"), "2024-02-15");
+
+    expect(a).toMatchObject({ principalOutstanding: 600_000, interestOutstanding: 0, advanceHeld: 18_000 });
+    expect(b).toMatchObject({ principalOutstanding: 400_000, interestOutstanding: 8_000, advanceHeld: 0 });
+    expect(loan).toMatchObject({ principalOutstanding: 1_000_000, interestOutstanding: 8_000, advanceHeld: 18_000 });
+  });
+
+  it("a split disbursement waits for approval even for an admin, and a split receipt does not", async () => {
+    const { userId } = await seedLoan();
+    const made = await testDb
+      .insert(borrowers)
+      .values(
+        ["JA", "JB"].map((code) => ({
+          borrowerType: "COMMERCIAL" as const,
+          borrowerCode: `BRW-${code}`,
+          name: `Joint ${code}`,
+          constitution: "PRIVATE_LIMITED" as const,
+        })),
+      )
+      .returning({ id: borrowers.id });
+    const [first, second] = [made[0]!.id, made[1]!.id];
+    const { id: loanId } = await createLoan({
+      loanAccountNumber: "LN-JOINT-ADV",
+      borrowers: [
+        { borrowerId: first, role: "PRIMARY", sharePercent: 60 },
+        { borrowerId: second, role: "JOINT", sharePercent: 40 },
+      ],
+      loanType: "UNSECURED",
+      repaymentType: "BULLET",
+      sanctionedAmount: 1_000_000,
+      tenureMonths: 24,
+      sanctionDate: "2024-01-01",
+      maturityDate: "2026-01-01",
+      interestRate: 21,
+      tdsRatePercent: 10,
+      interestBasis: "ACTUAL_365",
+      includeOpeningClosingDays: false,
+      createdBy: userId,
+    } as Parameters<typeof createLoan>[0]);
+
+    const paid = await requestRecordLoanTransaction(
+      { loanId, txnDate: "2024-06-01", txnType: "PAYMENT", totalAmount: 1_000_000 },
+      admin(userId),
+    );
+    expect(paid.transaction).toBeNull();
+    expect(await entriesOf(loanId)).toHaveLength(0);
+    await approveChangeRequest(paid.pendingChangeRequest!.id, employee(userId));
+    expect((await snapshotOf(loanId)).principalOutstanding).toBe(1_000_000);
+
+    const received = await requestRecordLoanTransaction(
+      { loanId, txnDate: "2024-06-10", txnType: "RECEIPT", totalAmount: 50_000 },
+      admin(userId),
+    );
+    expect(received.transaction!.entries).toHaveLength(2);
+    expect((await snapshotOf(loanId)).principalOutstanding).toBe(1_000_000);
+
+    const pending = (await listPendingSplits()).filter((p) => p.loanId === loanId);
+    expect(pending.map((p) => [p.borrowerName, p.amount])).toEqual([
+      ["Joint JA", 30_000],
+      ["Joint JB", 20_000],
+    ]);
   });
 });

@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm";
 
 import { db } from "../../db/index";
-import { borrowers, interestConfigs, loans, users } from "../../db/schema";
+import { borrowers, interestConfigs, loanBorrowers, loans, users } from "../../db/schema";
 import { SORTABLE_COLUMNS } from "./loan.constants";
 import type {
     ListLoansQuery,
@@ -98,7 +98,20 @@ const buildFilters = (query: ListLoansQuery): SQL[] => {
     if (query.loanType) filters.push(eq(loans.loanType, query.loanType));
     if (query.securityType)
         filters.push(eq(loans.securityType, query.securityType));
-    if (query.borrowerId) filters.push(eq(loans.borrowerId, query.borrowerId));
+    /* "Loans this borrower is party to" — not merely the ones they are the
+       primary borrower of. A joint borrower's own page must list the loans
+       they are liable on, and their individual ledger lives on each of them.
+       Written as EXISTS over the roster rather than a join, so a loan appears
+       once however many of its borrowers match. */
+    if (query.borrowerId)
+        filters.push(
+            sql`exists (
+                select 1 from ${loanBorrowers}
+                where ${loanBorrowers.loanId} = ${loans.id}
+                  and ${loanBorrowers.borrowerId} = ${query.borrowerId}
+                  and ${loanBorrowers.deletedAt} is null
+            )`,
+        );
     if (query.relationshipManagerId)
         filters.push(
             eq(loans.relationshipManagerId, query.relationshipManagerId),

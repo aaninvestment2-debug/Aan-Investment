@@ -1,5 +1,5 @@
 {
-  "id": "4fc72bdd-052a-40bd-aa54-8801c514e1db",
+  "id": "e6bc199f-7aeb-4959-b5ba-1319016539fc",
   "prevId": "fd7be00e-b622-41c6-aeed-8de71d465832",
   "version": "7",
   "dialect": "postgresql",
@@ -60,24 +60,24 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "password_reset_tokens_user_id_users_id_fk": {
           "name": "password_reset_tokens_user_id_users_id_fk",
           "tableFrom": "password_reset_tokens",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -136,9 +136,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -197,37 +197,37 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "role_permissions_role_id_roles_id_fk": {
           "name": "role_permissions_role_id_roles_id_fk",
           "tableFrom": "role_permissions",
-          "tableTo": "roles",
           "columnsFrom": [
             "role_id"
           ],
+          "tableTo": "roles",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "role_permissions_permission_id_permissions_id_fk": {
           "name": "role_permissions_permission_id_permissions_id_fk",
           "tableFrom": "role_permissions",
-          "tableTo": "permissions",
           "columnsFrom": [
             "permission_id"
           ],
+          "tableTo": "permissions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -300,9 +300,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -361,37 +361,37 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "user_roles_user_id_users_id_fk": {
           "name": "user_roles_user_id_users_id_fk",
           "tableFrom": "user_roles",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "user_roles_role_id_roles_id_fk": {
           "name": "user_roles_role_id_roles_id_fk",
           "tableFrom": "user_roles",
-          "tableTo": "roles",
           "columnsFrom": [
             "role_id"
           ],
+          "tableTo": "roles",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -461,24 +461,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "user_sessions_user_id_users_id_fk": {
           "name": "user_sessions_user_id_users_id_fk",
           "tableFrom": "user_sessions",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -581,9 +581,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "user_phone_idx": {
           "name": "user_phone_idx",
@@ -596,9 +596,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -874,9 +874,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "borrower_pan_idx": {
           "name": "borrower_pan_idx",
@@ -889,9 +889,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "borrower_rm_idx": {
           "name": "borrower_rm_idx",
@@ -904,9 +904,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "borrower_type_idx": {
           "name": "borrower_type_idx",
@@ -919,24 +919,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "borrowers_relationship_manager_id_users_id_fk": {
           "name": "borrowers_relationship_manager_id_users_id_fk",
           "tableFrom": "borrowers",
-          "tableTo": "users",
           "columnsFrom": [
             "relationship_manager_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1100,24 +1100,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "promoters_borrower_id_borrowers_id_fk": {
           "name": "promoters_borrower_id_borrowers_id_fk",
           "tableFrom": "promoters",
-          "tableTo": "borrowers",
           "columnsFrom": [
             "borrower_id"
           ],
+          "tableTo": "borrowers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1326,9 +1326,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "loan_borrower_idx": {
           "name": "loan_borrower_idx",
@@ -1341,9 +1341,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "loan_status_idx": {
           "name": "loan_status_idx",
@@ -1356,9 +1356,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "loan_rm_idx": {
           "name": "loan_rm_idx",
@@ -1371,50 +1371,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "loans_borrower_id_borrowers_id_fk": {
           "name": "loans_borrower_id_borrowers_id_fk",
           "tableFrom": "loans",
-          "tableTo": "borrowers",
           "columnsFrom": [
             "borrower_id"
           ],
+          "tableTo": "borrowers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "loans_created_by_users_id_fk": {
           "name": "loans_created_by_users_id_fk",
           "tableFrom": "loans",
-          "tableTo": "users",
           "columnsFrom": [
             "created_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "loans_relationship_manager_id_users_id_fk": {
           "name": "loans_relationship_manager_id_users_id_fk",
           "tableFrom": "loans",
-          "tableTo": "users",
           "columnsFrom": [
             "relationship_manager_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1533,24 +1533,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "guarantors_loan_id_loans_id_fk": {
           "name": "guarantors_loan_id_loans_id_fk",
           "tableFrom": "guarantors",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1661,9 +1661,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "interest_config_current_idx": {
           "name": "interest_config_current_idx",
@@ -1682,24 +1682,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "interest_configs_loan_id_loans_id_fk": {
           "name": "interest_configs_loan_id_loans_id_fk",
           "tableFrom": "interest_configs",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1808,9 +1808,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "insurance_expiry_idx": {
           "name": "insurance_expiry_idx",
@@ -1823,24 +1823,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "collateral_insurance_collateral_id_collaterals_id_fk": {
           "name": "collateral_insurance_collateral_id_collaterals_id_fk",
           "tableFrom": "collateral_insurance",
-          "tableTo": "collaterals",
           "columnsFrom": [
             "collateral_id"
           ],
+          "tableTo": "collaterals",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1998,9 +1998,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "collateral_owner_idx": {
           "name": "collateral_owner_idx",
@@ -2013,37 +2013,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "collaterals_loan_id_loans_id_fk": {
           "name": "collaterals_loan_id_loans_id_fk",
           "tableFrom": "collaterals",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "collaterals_owner_id_borrowers_id_fk": {
           "name": "collaterals_owner_id_borrowers_id_fk",
           "tableFrom": "collaterals",
-          "tableTo": "borrowers",
           "columnsFrom": [
             "owner_id"
           ],
+          "tableTo": "borrowers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2190,9 +2190,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "doc_type_idx": {
           "name": "doc_type_idx",
@@ -2205,37 +2205,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "documents_verified_by_users_id_fk": {
           "name": "documents_verified_by_users_id_fk",
           "tableFrom": "documents",
-          "tableTo": "users",
           "columnsFrom": [
             "verified_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "documents_uploaded_by_users_id_fk": {
           "name": "documents_uploaded_by_users_id_fk",
           "tableFrom": "documents",
-          "tableTo": "users",
           "columnsFrom": [
             "uploaded_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2369,9 +2369,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "notif_borrower_idx": {
           "name": "notif_borrower_idx",
@@ -2384,9 +2384,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "notif_loan_idx": {
           "name": "notif_loan_idx",
@@ -2399,9 +2399,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "notif_channel_idx": {
           "name": "notif_channel_idx",
@@ -2414,9 +2414,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "notif_status_idx": {
           "name": "notif_status_idx",
@@ -2429,9 +2429,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "notif_created_at_idx": {
           "name": "notif_created_at_idx",
@@ -2444,50 +2444,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "notifications_user_id_users_id_fk": {
           "name": "notifications_user_id_users_id_fk",
           "tableFrom": "notifications",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "notifications_borrower_id_borrowers_id_fk": {
           "name": "notifications_borrower_id_borrowers_id_fk",
           "tableFrom": "notifications",
-          "tableTo": "borrowers",
           "columnsFrom": [
             "borrower_id"
           ],
+          "tableTo": "borrowers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "notifications_loan_id_loans_id_fk": {
           "name": "notifications_loan_id_loans_id_fk",
           "tableFrom": "notifications",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -2665,9 +2665,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "ledger_loan_date_idx": {
           "name": "ledger_loan_date_idx",
@@ -2686,9 +2686,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "ledger_vch_no_idx": {
           "name": "ledger_vch_no_idx",
@@ -2707,9 +2707,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "ledger_accrual_month_idx": {
           "name": "ledger_accrual_month_idx",
@@ -2734,10 +2734,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"ledger_entries\".\"source\" = 'SYSTEM'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"ledger_entries\".\"source\" = 'SYSTEM'",
+          "concurrently": false
         },
         "ledger_import_idx": {
           "name": "ledger_import_idx",
@@ -2750,37 +2750,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "ledger_entries_loan_id_loans_id_fk": {
           "name": "ledger_entries_loan_id_loans_id_fk",
           "tableFrom": "ledger_entries",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "ledger_entries_import_id_ledger_imports_id_fk": {
           "name": "ledger_entries_import_id_ledger_imports_id_fk",
           "tableFrom": "ledger_entries",
-          "tableTo": "ledger_imports",
           "columnsFrom": [
             "import_id"
           ],
+          "tableTo": "ledger_imports",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2893,150 +2893,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "ledger_imports_loan_id_loans_id_fk": {
           "name": "ledger_imports_loan_id_loans_id_fk",
           "tableFrom": "ledger_imports",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "ledger_imports_imported_by_users_id_fk": {
           "name": "ledger_imports_imported_by_users_id_fk",
           "tableFrom": "ledger_imports",
-          "tableTo": "users",
           "columnsFrom": [
             "imported_by"
           ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.receipt_splits": {
-      "name": "receipt_splits",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "loan_id": {
-          "name": "loan_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entry_id": {
-          "name": "entry_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "principal_amount": {
-          "name": "principal_amount",
-          "type": "numeric(18, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "advance_amount": {
-          "name": "advance_amount",
-          "type": "numeric(18, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "receipt_split_entry_idx": {
-          "name": "receipt_split_entry_idx",
-          "columns": [
-            {
-              "expression": "entry_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "receipt_splits_loan_id_loans_id_fk": {
-          "name": "receipt_splits_loan_id_loans_id_fk",
-          "tableFrom": "receipt_splits",
-          "tableTo": "loans",
-          "columnsFrom": [
-            "loan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "receipt_splits_entry_id_ledger_entries_id_fk": {
-          "name": "receipt_splits_entry_id_ledger_entries_id_fk",
-          "tableFrom": "receipt_splits",
-          "tableTo": "ledger_entries",
-          "columnsFrom": [
-            "entry_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "receipt_splits_decided_by_users_id_fk": {
-          "name": "receipt_splits_decided_by_users_id_fk",
-          "tableFrom": "receipt_splits",
           "tableTo": "users",
-          "columnsFrom": [
-            "decided_by"
-          ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3180,9 +3067,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "kpi_ledger_loan_row_idx": {
           "name": "kpi_ledger_loan_row_idx",
@@ -3201,50 +3088,50 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "kpi_ledger_rows_loan_id_loans_id_fk": {
           "name": "kpi_ledger_rows_loan_id_loans_id_fk",
           "tableFrom": "kpi_ledger_rows",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "kpi_ledger_rows_import_id_ledger_imports_id_fk": {
           "name": "kpi_ledger_rows_import_id_ledger_imports_id_fk",
           "tableFrom": "kpi_ledger_rows",
-          "tableTo": "ledger_imports",
           "columnsFrom": [
             "import_id"
           ],
+          "tableTo": "ledger_imports",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "kpi_ledger_rows_imported_by_users_id_fk": {
           "name": "kpi_ledger_rows_imported_by_users_id_fk",
           "tableFrom": "kpi_ledger_rows",
-          "tableTo": "users",
           "columnsFrom": [
             "imported_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3339,9 +3226,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "audit_user_idx": {
           "name": "audit_user_idx",
@@ -3354,9 +3241,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "audit_created_at_idx": {
           "name": "audit_created_at_idx",
@@ -3369,24 +3256,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "audit_logs_user_id_users_id_fk": {
           "name": "audit_logs_user_id_users_id_fk",
           "tableFrom": "audit_logs",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -3501,9 +3388,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "change_request_status_idx": {
           "name": "change_request_status_idx",
@@ -3516,9 +3403,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "change_request_requested_by_idx": {
           "name": "change_request_requested_by_idx",
@@ -3531,9 +3418,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "change_request_loan_idx": {
           "name": "change_request_loan_idx",
@@ -3546,50 +3433,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "change_requests_loan_id_loans_id_fk": {
           "name": "change_requests_loan_id_loans_id_fk",
           "tableFrom": "change_requests",
-          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
+          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "change_requests_requested_by_users_id_fk": {
           "name": "change_requests_requested_by_users_id_fk",
           "tableFrom": "change_requests",
-          "tableTo": "users",
           "columnsFrom": [
             "requested_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "change_requests_reviewed_by_users_id_fk": {
           "name": "change_requests_reviewed_by_users_id_fk",
           "tableFrom": "change_requests",
-          "tableTo": "users",
           "columnsFrom": [
             "reviewed_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4023,10 +3910,10 @@
     }
   },
   "schemas": {},
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

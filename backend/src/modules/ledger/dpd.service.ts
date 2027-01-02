@@ -1,15 +1,27 @@
 import { getEntriesForLoan, getLoanMaturityDate } from "./ledger.repository";
 import { syncMissingMonthEndJournals } from "./ledger.service";
 import type { DpdGrid, DpdMonth, DpdYearRow } from "./ledger.types";
-import { computeDpdAsOf } from "./dpd";
+import { computeDpdAsOf, computeMaxDpd } from "./dpd";
 
 /**
  * The Ledger's month-by-month DPD History grid. The DPD figure itself is
  * computed in dpd.ts (pure); this module only reads the ledger and lays the
  * figure out month by month.
  *
- * Every cell is computed as at its own month-end, from the entries dated on
- * or before it, so a Receipt posted in June cannot make March look current.
+ * Each cell is the MAXIMUM DPD the ledger reached on any day of that month,
+ * not its DPD at month-end. Interest due on 30 June and paid on 4 July was
+ * four days late, so June reads 0 and July reads 4 — clearing the overdue
+ * later in the month does not erase it. Month-end sampling used to.
+ *
+ * There is one DPD figure, not a live one and a historical one. `current` is
+ * the month-in-progress cell, computed the same way, and the loan snapshot
+ * (snapshot.ts) reports that same maximum, so the Loans list, the dashboard
+ * and this grid cannot disagree.
+ *
+ * A cell's Balance stays the amount actually still overdue at the month's
+ * close (at today, for the month in progress). Taking a maximum changes the
+ * days, never the rupees.
+ *
  * Nothing is stored. The ledger is the record, and it recomputes its own
  * month-end journals when a backdated entry lands, so any copy of the answer
  * taken earlier would silently drift from it.
@@ -40,26 +52,32 @@ function nextMonth(monthStart: Date): Date {
 }
 
 /**
- * The DPD History grid for one loan: one row per year of the loan's life,
- * one cell per month.
+ * The DPD History grid for one loan — or, given a borrower, for that borrower
+ * alone: one row per year of the loan's life, one cell per month.
  *
  * The grid runs from the month of the loan's first ledger entry to the month
  * it matures — or to the current month, if it has run past maturity. Months
  * outside that span are not shown at all; months inside it that have not yet
- * arrived render as "X", as does any month before the first entry. Every
- * elapsed month is measured at its own month-end; the month in progress is
- * measured as at today and marked as such.
+ * arrived render as "X", as does any month before the first entry. Each
+ * elapsed month reports its own highest DPD; the month in progress reports
+ * the highest reached so far and is marked as such.
  */
-export async function getDpdGrid(loanId: string): Promise<DpdGrid> {
+export async function getDpdGrid(loanId: string, borrowerId?: string): Promise<DpdGrid> {
   // Idempotent. The Ledger read does this too, but the two are fetched
   // side by side, and a month with no Interest journal has no obligation.
   await syncMissingMonthEndJournals(loanId);
 
   const maturityDate = await getLoanMaturityDate(loanId);
-  const entries = await getEntriesForLoan(loanId);
+
+  // One borrower's grid is their own obligations against their own receipts;
+  // the loan's grid is every row unpartitioned, exactly as before. The
+  // measurement itself (dpd.ts) is the same walk either way — it is handed a
+  // narrower list, not a different rule — so a loan with one borrower reads
+  // identically whichever way it is asked for.
+  const entries = await getEntriesForLoan(loanId, borrowerId);
 
   if (entries.length === 0) {
-    return { loanId, years: [], current: null, worstDpd: 0 };
+    return { loanId, borrowerId: borrowerId ?? null, years: [], current: null, worstDpd: 0 };
   }
 
   const today = new Date();
@@ -73,9 +91,16 @@ export async function getDpdGrid(loanId: string): Promise<DpdGrid> {
   const byMonth = new Map<string, DpdMonth>();
   for (let cursor = firstMonth; cursor.getTime() <= currentMonth.getTime(); cursor = nextMonth(cursor)) {
     const isCurrentMonth = cursor.getTime() === currentMonth.getTime();
+    const monthStart = toIsoDate(cursor);
     const asOf = isCurrentMonth ? todayIso : toIsoDate(lastDayOfMonth(cursor));
-    const { dpdDays, classification, amountOverdue } = computeDpdAsOf(entries, asOf);
-    byMonth.set(toIsoDate(cursor), { dpd: dpdDays, classification, amountOverdue, isCurrentMonth });
+
+    // Days: the highest the month ever reached. Rupees: what was genuinely
+    // still overdue when it closed. The two answer different questions and
+    // are deliberately measured at different moments.
+    const { dpdDays, classification, peakDate } = computeMaxDpd(entries, monthStart, asOf);
+    const { amountOverdue } = computeDpdAsOf(entries, asOf);
+
+    byMonth.set(monthStart, { dpd: dpdDays, classification, peakDate, amountOverdue, isCurrentMonth });
   }
 
   const years: DpdYearRow[] = [];
@@ -89,16 +114,21 @@ export async function getDpdGrid(loanId: string): Promise<DpdGrid> {
     });
   }
 
-  const current = computeDpdAsOf(entries, todayIso);
+  // The headline is the month-in-progress cell itself, so the one number
+  // shown here is the one number shown on the grid and on the Loans list.
+  const thisMonth = byMonth.get(toIsoDate(currentMonth));
+  const live = computeDpdAsOf(entries, todayIso);
 
   return {
     loanId,
+    borrowerId: borrowerId ?? null,
     years,
     current: {
-      dpd: current.dpdDays,
-      classification: current.classification,
-      amountOverdue: current.amountOverdue,
-      oldestOverdueDueDate: current.oldestOverdueDueDate,
+      dpd: thisMonth?.dpd ?? 0,
+      classification: thisMonth?.classification ?? "STD",
+      peakDate: thisMonth?.peakDate ?? null,
+      amountOverdue: live.amountOverdue,
+      oldestOverdueDueDate: live.oldestOverdueDueDate,
     },
     worstDpd: [...byMonth.values()].reduce((max, m) => Math.max(max, m.dpd), 0),
   };

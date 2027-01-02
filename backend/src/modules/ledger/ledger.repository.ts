@@ -1,5 +1,5 @@
-import { eq, and, asc, isNull, lte, gte, inArray, isNotNull, max, sql, getTableColumns, type SQL } from "drizzle-orm";
-import { db, borrowers, ledgerEntries, ledgerImports, loans, receiptSplits } from "../../db";
+import { eq, and, asc, isNull, lte, gte, inArray, isNotNull, max, sql, count, getTableColumns, type SQL } from "drizzle-orm";
+import { db, borrowers, ledgerEntries, ledgerImports, ledgerTransactions, loans, receiptSplits } from "../../db";
 import { NotFoundError } from "../../common/errors";
 import { EDITABLE_VCH_TYPES, type EditableVchType } from "./entryRules";
 
@@ -15,6 +15,18 @@ export type LedgerEntryRow = typeof ledgerEntries.$inferSelect & {
   /** What was approved for the money this entry left over; null or absent until somebody approves. */
   split?: { principalAmount: string; advanceAmount: string } | null;
 };
+
+export type LedgerTransactionRow = typeof ledgerTransactions.$inferSelect;
+
+/**
+ * A loan's entries, or one borrower's entries on that loan. Every read below
+ * is scoped through this one helper so "whose ledger is this?" is asked the
+ * same way everywhere, and a read can never be left half-scoped.
+ */
+const scopedToLoan = (loanId: string, borrowerId?: string) =>
+  borrowerId
+    ? and(eq(ledgerEntries.loanId, loanId), eq(ledgerEntries.borrowerId, borrowerId))
+    : eq(ledgerEntries.loanId, loanId);
 
 /** Either the top-level `db` or a transaction handle — for callers outside this module. */
 export type LedgerDbOrTx = typeof db | Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
@@ -42,10 +54,30 @@ const selectEntries = (where: SQL | undefined) =>
     .leftJoin(receiptSplits, eq(receiptSplits.entryId, ledgerEntries.id))
     .where(where);
 
-/** All entries for a loan, oldest first — entryDate then sequenceNo as the stable same-day tiebreak. */
-export async function getEntriesForLoan(loanId: string): Promise<LedgerEntryRow[]> {
-  return selectEntries(eq(ledgerEntries.loanId, loanId))
+/**
+ * All entries for a loan, oldest first — entryDate then sequenceNo as the
+ * stable same-day tiebreak.
+ *
+ * `borrowerId` narrows the read to one borrower's own entries. That single
+ * optional argument is the whole of what joint borrowers change about reading
+ * a ledger: the pure engines (allocation, DPD, snapshot, accrual) are handed
+ * the narrowed list instead of the full one and need no notion of a borrower
+ * at all. Omitted, the read is the consolidated ledger — the same rows,
+ * unpartitioned, so the parts can only ever sum to the whole.
+ */
+export async function getEntriesForLoan(loanId: string, borrowerId?: string): Promise<LedgerEntryRow[]> {
+  return selectEntries(scopedToLoan(loanId, borrowerId))
     .orderBy(asc(ledgerEntries.entryDate), asc(ledgerEntries.sequenceNo));
+}
+
+/** Count of a borrower's entries on a loan — what makes removing them from it unsafe. */
+export async function countEntriesForBorrower(loanId: string, borrowerId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(ledgerEntries)
+    .where(and(eq(ledgerEntries.loanId, loanId), eq(ledgerEntries.borrowerId, borrowerId)));
+
+  return Number(row?.n ?? 0);
 }
 
 /** All entries for several loans in one read, each loan's oldest first — for list views. */
@@ -56,19 +88,30 @@ export async function getEntriesForLoans(loanIds: string[]): Promise<LedgerEntry
 }
 
 /** Every entry dated on or before `monthEnd`, oldest first — the raw material for a month's balance walk. */
-export async function getEntriesUpTo(loanId: string, monthEnd: string): Promise<LedgerEntryRow[]> {
-  return selectEntries(and(eq(ledgerEntries.loanId, loanId), lte(ledgerEntries.entryDate, monthEnd)))
+export async function getEntriesUpTo(
+  loanId: string,
+  monthEnd: string,
+  borrowerId?: string,
+): Promise<LedgerEntryRow[]> {
+  return selectEntries(and(scopedToLoan(loanId, borrowerId), lte(ledgerEntries.entryDate, monthEnd)))
     .orderBy(asc(ledgerEntries.entryDate), asc(ledgerEntries.sequenceNo));
 }
 
-/** Distinct accrual months that already have a Journal pair, for gap detection. */
-export async function getExistingAccrualMonths(loanId: string): Promise<string[]> {
+/**
+ * Distinct accrual months that already have a Journal pair, for gap detection.
+ *
+ * Scoped to one borrower when given, because each borrower accrues on their own
+ * balance and so has their own set of posted months: on a joint loan, March
+ * being posted for one borrower says nothing about whether it is posted for
+ * another.
+ */
+export async function getExistingAccrualMonths(loanId: string, borrowerId?: string): Promise<string[]> {
   const rows = await db
     .select({ accrualMonth: ledgerEntries.accrualMonth })
     .from(ledgerEntries)
     .where(
       and(
-        eq(ledgerEntries.loanId, loanId),
+        scopedToLoan(loanId, borrowerId),
         eq(ledgerEntries.vchType, "JOURNAL_INTEREST"),
         isNotNull(ledgerEntries.accrualMonth)
       )
@@ -84,13 +127,17 @@ export async function getExistingAccrualMonths(loanId: string): Promise<string[]
  * before them. Imported journals are the sheet's own figures and are never
  * returned here, so they are never recalculated.
  */
-export async function getJournalInterestEntriesFromMonth(loanId: string, fromMonth: string): Promise<LedgerEntryRow[]> {
+export async function getJournalInterestEntriesFromMonth(
+  loanId: string,
+  fromMonth: string,
+  borrowerId?: string,
+): Promise<LedgerEntryRow[]> {
   return db
     .select()
     .from(ledgerEntries)
     .where(
       and(
-        eq(ledgerEntries.loanId, loanId),
+        scopedToLoan(loanId, borrowerId),
         eq(ledgerEntries.vchType, "JOURNAL_INTEREST"),
         eq(ledgerEntries.source, "SYSTEM"),
         isNotNull(ledgerEntries.accrualMonth),
@@ -100,11 +147,11 @@ export async function getJournalInterestEntriesFromMonth(loanId: string, fromMon
     .orderBy(asc(ledgerEntries.accrualMonth));
 }
 
-export async function getEarliestEntryDate(loanId: string): Promise<string | null> {
+export async function getEarliestEntryDate(loanId: string, borrowerId?: string): Promise<string | null> {
   const rows = await db
     .select({ entryDate: ledgerEntries.entryDate })
     .from(ledgerEntries)
-    .where(eq(ledgerEntries.loanId, loanId))
+    .where(scopedToLoan(loanId, borrowerId))
     .orderBy(asc(ledgerEntries.entryDate))
     .limit(1);
 
@@ -126,20 +173,26 @@ export async function getNextVchNo(loanId: string, tx: DbOrTx): Promise<string> 
   return String(maxNo + 1);
 }
 
-export async function insertPaymentOrReceipt(input: {
-  loanId: string;
-  entryDate: string;
-  vchType: "PAYMENT" | "RECEIPT";
-  amount: number;
-  narration?: string;
-}): Promise<LedgerEntryRow> {
-  return db.transaction(async (tx) => {
-    const vchNo = await getNextVchNo(input.loanId, tx);
+export async function insertPaymentOrReceipt(
+  input: {
+    loanId: string;
+    borrowerId: string;
+    entryDate: string;
+    vchType: "PAYMENT" | "RECEIPT";
+    amount: number;
+    narration?: string;
+    transactionId?: string;
+  },
+  tx?: DbOrTx,
+): Promise<LedgerEntryRow> {
+  const write = async (executor: DbOrTx): Promise<LedgerEntryRow> => {
+    const vchNo = await getNextVchNo(input.loanId, executor);
 
-    const [created] = await tx
+    const [created] = await executor
       .insert(ledgerEntries)
       .values({
         loanId: input.loanId,
+        borrowerId: input.borrowerId,
         entryDate: input.entryDate,
         vchType: input.vchType,
         vchNo,
@@ -148,6 +201,7 @@ export async function insertPaymentOrReceipt(input: {
         narration: input.narration,
         isSystemGenerated: false,
         source: "MANUAL",
+        ...(input.transactionId ? { transactionId: input.transactionId } : {}),
       })
       .returning();
 
@@ -156,7 +210,57 @@ export async function insertPaymentOrReceipt(input: {
     }
 
     return created;
-  });
+  };
+
+  /* A split posts several entries against one transaction and they must land
+     together, so the caller's transaction is used when there is one. The
+     voucher number is read inside it either way, so two concurrent inserts
+     cannot race to the same number. */
+  return tx ? write(tx) : db.transaction(write);
+}
+
+/**
+ * Records the money event a split's entries belong to, inside the caller's
+ * transaction. The entries are written against the returned id, so the total
+ * and the parts commit together and can be compared afterwards.
+ */
+export async function insertTransaction(
+  input: {
+    loanId: string;
+    txnDate: string;
+    txnType: "PAYMENT" | "RECEIPT";
+    totalAmount: number;
+    narration?: string | null;
+    createdBy?: string | null;
+  },
+  tx: DbOrTx,
+): Promise<LedgerTransactionRow> {
+  const [created] = await tx
+    .insert(ledgerTransactions)
+    .values({
+      loanId: input.loanId,
+      txnDate: input.txnDate,
+      txnType: input.txnType,
+      totalAmount: input.totalAmount.toFixed(2),
+      narration: input.narration ?? null,
+      createdBy: input.createdBy ?? null,
+    })
+    .returning();
+
+  if (!created) {
+    throw new Error("Failed to create ledger transaction.");
+  }
+
+  return created;
+}
+
+/** A loan's money events, newest first — the consolidated ledger's grouping. */
+export async function getTransactionsForLoan(loanId: string): Promise<LedgerTransactionRow[]> {
+  return db
+    .select()
+    .from(ledgerTransactions)
+    .where(eq(ledgerTransactions.loanId, loanId))
+    .orderBy(asc(ledgerTransactions.txnDate), asc(ledgerTransactions.createdAt));
 }
 
 /**
@@ -166,6 +270,8 @@ export async function insertPaymentOrReceipt(input: {
  */
 export async function insertJournalPair(input: {
   loanId: string;
+  /** Whose balance this month accrued on. One pair per borrower per month. */
+  borrowerId: string;
   entryDate: string;
   accrualMonth: string;
   interestAmount: number;
@@ -183,6 +289,7 @@ export async function insertJournalPair(input: {
       .insert(ledgerEntries)
       .values({
         loanId: input.loanId,
+        borrowerId: input.borrowerId,
         entryDate: input.entryDate,
         vchType: "JOURNAL_INTEREST",
         vchNo: interestVchNo,
@@ -207,6 +314,7 @@ export async function insertJournalPair(input: {
       .insert(ledgerEntries)
       .values({
         loanId: input.loanId,
+        borrowerId: input.borrowerId,
         entryDate: input.entryDate,
         vchType: "JOURNAL_TDS",
         vchNo: tdsVchNo,
@@ -358,13 +466,18 @@ export async function saveReceiptSplit(
 
 /** Loans that have received money, with the names an approver needs to recognise them. */
 export async function getLoansWithCredits(): Promise<
-  Array<{ loanId: string; loanAccountNumber: string; borrowerName: string }>
+  Array<{ loanId: string; loanAccountNumber: string; borrowerId: string; borrowerName: string }>
 > {
   return db
-    .selectDistinct({ loanId: loans.id, loanAccountNumber: loans.loanAccountNumber, borrowerName: borrowers.name })
+    .selectDistinct({
+      loanId: loans.id,
+      loanAccountNumber: loans.loanAccountNumber,
+      borrowerId: borrowers.id,
+      borrowerName: borrowers.name,
+    })
     .from(ledgerEntries)
     .innerJoin(loans, and(eq(ledgerEntries.loanId, loans.id), isNull(loans.deletedAt)))
-    .innerJoin(borrowers, eq(loans.borrowerId, borrowers.id))
+    .innerJoin(borrowers, eq(ledgerEntries.borrowerId, borrowers.id))
     .where(isNotNull(ledgerEntries.credit));
 }
 

@@ -33,6 +33,11 @@ export const client =
         ssl: config.database.ssl,
         max: config.database.maxConnections,
         prepare: config.database.usePreparedStatements,
+        // Recycle connections so a Supabase restart/stall can't leave the pool
+        // holding dead sockets forever (the driver's defaults never time out).
+        idle_timeout: 20,
+        connect_timeout: 10,
+        max_lifetime: 60 * 15,
     });
 
 if (!config.isProduction) {
@@ -51,6 +56,14 @@ export * from "./schema";
  */
 export async function verifyDbConnection(): Promise<void> {
     await db.execute(sql`select 1`);
+}
+
+/** True when `select 1` answers within `ms`. Never throws, never hangs — for health checks. */
+export function isDbResponsive(ms = 5000): Promise<boolean> {
+    return Promise.race([
+        verifyDbConnection().then(() => true, () => false),
+        new Promise<boolean>((resolve) => setTimeout(resolve, ms, false)),
+    ]);
 }
 
 /**

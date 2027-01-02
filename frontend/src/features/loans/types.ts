@@ -1,5 +1,7 @@
 import type { InterestBasis, InterestConfig } from "./interestConfig";
 import type { BalanceBifurcation, InterestAccrual, LoanSnapshot } from "../ledger/types";
+import { SINGLE_BORROWER_DRAFT } from "../loan-borrowers/types";
+import type { LoanBorrower, LoanBorrowerRole, RosterDraftRow } from "../loan-borrowers/types";
 
 export const LOAN_TYPES = ["SECURED", "UNSECURED"] as const;
 
@@ -204,8 +206,15 @@ export const CIBIL_COLLATERAL_TYPES: CodedOption[] = [
 export interface Loan {
   id: string;
   loanAccountNumber: string;
+  /** The PRIMARY borrower. Every other module's join to a loan still means this one. */
   borrowerId: string;
   borrowerName?: string | null;
+  /**
+   * Everybody on the loan, primary first, with their share and what it comes
+   * to in principal. An individual loan has exactly one row, at 100% — it is
+   * not a separate shape, just a roster of one.
+   */
+  borrowers?: LoanBorrower[];
   loanType: string;
   securityType: string | null;
   otherSecurityType: string | null;
@@ -269,9 +278,23 @@ export interface Loan {
   irr?: number | null;
 }
 
+/** One borrower as the create payload states them. */
+export interface CreateLoanBorrowerInput {
+  borrowerId: string;
+  role: LoanBorrowerRole;
+  sharePercent: number;
+}
+
 export interface CreateLoanInput {
   loanAccountNumber: string;
+  /** The primary borrower — always the PRIMARY row of `borrowers`. */
   borrowerId: string;
+  /**
+   * The loan's whole borrower roster: exactly one PRIMARY, no borrower twice,
+   * shares totalling exactly 100%. Sent on every loan, individual ones
+   * included, so there is one code path rather than two.
+   */
+  borrowers: CreateLoanBorrowerInput[];
   loanType: string;
   securityType?: string;
   otherSecurityType?: string;
@@ -338,7 +361,10 @@ export interface UpdateLoanInput {
 /** Controlled-input-friendly form state: every field is always a defined string. */
 export interface LoanFormState {
   loanAccountNumber: string;
+  /** Kept in step with the roster's PRIMARY row — never set on its own. */
   borrowerId: string;
+  /** Who is on the loan and for what share. One row at 100% is an individual loan. */
+  borrowers: RosterDraftRow[];
   loanType: string;
   securityType: string;
   otherSecurityType: string;
@@ -370,6 +396,7 @@ export interface LoanFormState {
 export const EMPTY_LOAN_FORM: LoanFormState = {
   loanAccountNumber: "",
   borrowerId: "",
+  borrowers: SINGLE_BORROWER_DRAFT,
   loanType: "SECURED",
   securityType: "NONE",
   otherSecurityType: "",
@@ -403,6 +430,12 @@ export function loanToFormState(l: Loan): LoanFormState {
   return {
     loanAccountNumber: l.loanAccountNumber,
     borrowerId: l.borrowerId,
+    // The roster as it stands. A legacy loan read before 0006 backfilled it
+    // still answers as its own primary at 100%, which is what it is.
+    borrowers:
+      l.borrowers && l.borrowers.length > 0
+        ? l.borrowers.map((b) => ({ borrowerId: b.borrowerId, role: b.role, sharePercent: String(Number(b.sharePercent)) }))
+        : [{ borrowerId: l.borrowerId, role: "PRIMARY", sharePercent: "100" }],
     loanType: l.loanType,
     securityType: l.securityType ?? "NONE",
     otherSecurityType: l.otherSecurityType ?? "",
@@ -431,9 +464,19 @@ export function loanToFormState(l: Loan): LoanFormState {
 }
 
 export function formStateToCreateInput(f: LoanFormState): CreateLoanInput {
+  // The primary borrower is read off the roster rather than carried beside it,
+  // so the two can never be saved disagreeing about who holds the loan.
+  const borrowers = f.borrowers.map((b) => ({
+    borrowerId: b.borrowerId,
+    role: b.role,
+    sharePercent: Number(b.sharePercent),
+  }));
+  const primary = borrowers.find((b) => b.role === "PRIMARY") ?? borrowers[0];
+
   return {
     loanAccountNumber: f.loanAccountNumber,
-    borrowerId: f.borrowerId,
+    borrowerId: primary?.borrowerId ?? f.borrowerId,
+    borrowers,
     loanType: f.loanType,
     securityType: f.securityType || undefined,
     otherSecurityType: f.securityType === "OTHERS" ? f.otherSecurityType || undefined : undefined,

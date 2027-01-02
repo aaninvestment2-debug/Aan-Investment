@@ -7,6 +7,12 @@ export type LedgerVchType = "PAYMENT" | "RECEIPT" | "JOURNAL_INTEREST" | "JOURNA
 
 export interface CreateLedgerEntryInput {
   loanId: string;
+  /**
+   * Whose entry it is. A receipt belongs to the borrower who actually paid,
+   * so the caller names them. Omitted on a loan with one borrower, which has
+   * only one possible answer; required on a joint loan, which will not guess.
+   */
+  borrowerId?: string;
   entryDate: string;
   vchType: "PAYMENT" | "RECEIPT";
   amount: number;
@@ -96,21 +102,33 @@ export interface ReceiptAllocation {
 
    The Ledger's month-by-month Days Past Due grid for one loan,
    measured against the ledger's own month-end Interest journals.
-   A null month is "X" - before the loan's first entry, or not
-   yet reached - which is not the same as a month with nothing
-   overdue (0).
+   Each month carries the MAXIMUM DPD it reached on any day, not
+   its DPD at month-end, so an overdue cleared later in the month
+   still shows. A null month is "X" - before the loan's first
+   entry, or not yet reached - which is not the same as a month
+   with nothing overdue (0).
 ============================================================ */
 
 export interface DpdMonth {
   /**
-   * Days past due as at this month's end (as at today, for the month in
-   * progress). A part-paid obligation counts in proportion to what is still
-   * unpaid on it. See dpd.service.ts.
+   * The highest days past due the ledger reached on any day of this month —
+   * the Maximum DPD. Interest due on 30 June and paid on 4 July reads 0 for
+   * June and 4 for July: settling it later in the month does not erase the
+   * days it ran late. A part-paid obligation counts in proportion to what is
+   * still unpaid on it. See dpd.service.ts.
    */
   dpd: number;
   /** RBI asset classification for that DPD: STD, SMA-0, SMA-1, SMA-2 or NPA. */
   classification: LoanClassification;
-  /** Balance: net interest already past due by then and still not received, in rupees. */
+  /** The day in the month the DPD peaked, or null when nothing was past due in it. */
+  peakDate: string | null;
+  /**
+   * Balance: net interest still unpaid at the month's close (at today, for
+   * the month in progress), in rupees. Measured at the month's end, not at
+   * the peak, so it stays the true receivable — a month can read 4 DPD with
+   * nothing overdue, which is precisely the case of interest paid four days
+   * late.
+   */
   amountOverdue: number;
   /** True for the month still in progress, whose figure is still moving. */
   isCurrentMonth: boolean;
@@ -124,15 +142,25 @@ export interface DpdYearRow {
 
 export interface DpdGrid {
   loanId: string;
+  /** Whose grid this is, or null for the loan as a whole. */
+  borrowerId?: string | null;
   /** One row per year from the loan's first ledger entry to its maturity. Empty when the ledger is. */
   years: DpdYearRow[];
-  /** Live figure as of today. Null when the ledger has no entries yet. */
+  /**
+   * The month in progress: the same cell the grid shows for it, so there is
+   * one DPD figure and not a separate live one. Null when the ledger has no
+   * entries yet.
+   */
   current: {
+    /** Highest DPD reached so far this month. */
     dpd: number;
     classification: LoanClassification;
+    /** The day this month it peaked, or null when nothing was past due. */
+    peakDate: string | null;
+    /** Still overdue as at today, in rupees. */
     amountOverdue: number;
     oldestOverdueDueDate: string | null;
   } | null;
-  /** Highest DPD on the grid. */
+  /** Highest DPD on the grid — the worst any month ever reached. */
   worstDpd: number;
 }

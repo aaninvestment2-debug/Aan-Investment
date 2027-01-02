@@ -44,6 +44,8 @@ export interface AnalyzedRow {
 
 /** What posting a sheet would do, and everything that stops it. */
 export interface ImportPreview {
+  /** The borrower whose ledger this history goes into. */
+  borrowerId: string;
   rows: AnalyzedRow[];
   problems: Array<{ index: number; message: string }>;
   conflicts: string[];
@@ -64,6 +66,8 @@ export interface ImportPreview {
 /** One posted import. */
 export interface LedgerImportSummary {
   id: string;
+  borrowerId: string;
+  borrowerName: string | null;
   fileName: string | null;
   sheetName: string | null;
   meta: string | null;
@@ -74,22 +78,60 @@ export interface LedgerImportSummary {
   closingBalance: string;
   importedByName: string | null;
   importedAt: string | null;
+  /** True when the original workbook was kept and can be downloaded. */
+  hasFile: boolean;
 }
 
-/** One sheet, as sent to preview or post. */
+/** One sheet row, every cell as the sheet shows it. */
+export interface SheetRow {
+  date: string | null;
+  particulars: string;
+  narration?: string | null;
+  drCr?: string | null;
+  vchType: string | null;
+  vchNo: string | null;
+  debit: string | null;
+  credit: string | null;
+  balance: string | null;
+  /** The sheet the row came from, when several are posted together. */
+  sheetName?: string | null;
+}
+
+/** One ledger sheet of an uploaded workbook, as the server read it. */
+export interface ParsedSheet {
+  name: string;
+  meta: string | null;
+  /** First readable date in the sheet (YYYY-MM-DD), for putting sheets in date order. */
+  firstDate: string | null;
+  rows: SheetRow[];
+}
+
+/** An uploaded workbook: its ledger sheets, and where the original is kept. */
+export interface UploadedWorkbook {
+  fileName: string;
+  storagePath: string;
+  sheets: ParsedSheet[];
+}
+
+/** One borrower's history: their sheet — or several years of it, in date order — as sent to preview or post. */
 export interface ImportSheetPayload {
   fileName: string;
   sheetName: string;
   meta: string | null;
-  rows: Array<{
-    date: string | null;
-    particulars: string;
-    narration: string | null;
-    drCr: string | null;
-    vchType: string | null;
-    vchNo: string | null;
-    debit: string | null;
-    credit: string | null;
-    balance: string | null;
-  }>;
+  storagePath: string;
+  rows: SheetRow[];
+  /** Whose ledger it goes into. */
+  borrowerId: string;
+}
+
+/** What posting an upload did — one import per borrower. */
+export interface PostedImports {
+  imports: Array<{ importId: string; borrowerId: string; lockedEntryCount: number }>;
+  lockedEntryCount: number;
+  loanStatus: string | null;
+}
+
+/** An employee's post/remove waits for an admin; an admin's applies at once. */
+export interface PendingChangeRequest {
+  id: string;
 }
