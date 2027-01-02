@@ -37,6 +37,13 @@ describe("independent interest calculation", () => {
     for (const label of ["Jan 2026", "Feb 2026", "Apr 2026"]) expect(month(s, label).calculated).toBe(66_000);
   });
 
+  it("charges actual days over 365 when asked, whatever the loan's basis", () => {
+    const s = run({ method: "ACTUAL_365" });
+    expect(month(s, "Jan 2026").calculated).toBe(67_265.75);
+    expect(month(s, "Feb 2026").calculated).toBe(60_756.16);
+    expect(month(s, "Jan 2026").segments[0]!.formula).toContain("31 days ÷ 365");
+  });
+
   it("starts the day after disbursement unless both end days count", () => {
     expect(month(run(), "Sep 2025").segments[0]).toMatchObject({ days: 1, principal: 0 });
     expect(month(run(), "Sep 2025").calculated).toBe(2_200_000 * 0.001 * 11);
