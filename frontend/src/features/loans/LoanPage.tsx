@@ -18,6 +18,7 @@ import { LoanScheduleTab } from "./components/LoanScheduleTab";
 import { LoanBorrowersPanel } from "../loan-borrowers/components/LoanBorrowersPanel";
 import { LoanDocumentsTab } from "./components/LoanDocumentsTab";
 import { LoanHistoryTab } from "./components/LoanHistoryTab";
+import { InterestCalculationTab } from "../interest-statement/InterestCalculationTab";
 import { LoanCollateral } from "../collateral/components/LoanCollateral";
 import { GuarantorsSection } from "../guarantors/components/GuarantorsSection";
 import type { Loan } from "./types";
@@ -26,6 +27,7 @@ type TabKey =
   | "overview"
   | "borrowers"
   | "ledger"
+  | "interest"
   | "schedule"
   | "dpd"
   | "documents"
@@ -37,6 +39,7 @@ const TABS: TabDef<TabKey>[] = [
   { key: "overview", label: "Overview" },
   { key: "borrowers", label: "Borrowers" },
   { key: "ledger", label: "Ledger" },
+  { key: "interest", label: "Interest calculation" },
   { key: "schedule", label: "Schedule" },
   { key: "dpd", label: "DPD history" },
   { key: "documents", label: "Documents" },
@@ -207,6 +210,7 @@ export function LoanPage() {
       {tab === "overview" && <LoanOverviewTab loan={loan} />}
       {tab === "borrowers" && <LoanBorrowersPanel loanId={loanId} />}
       {tab === "ledger" && <LoanLedgerTab loanId={loanId} />}
+      {tab === "interest" && <InterestCalculationTab loanId={loanId} />}
       {tab === "schedule" && <LoanScheduleTab loanId={loanId} />}
       {tab === "dpd" && <LoanDpdTab loanId={loanId} />}
       {tab === "documents" && <LoanDocumentsTab loanId={loanId} />}
