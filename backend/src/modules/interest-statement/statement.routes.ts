@@ -16,9 +16,10 @@ const principalParts = z
   .optional()
   .transform((v) => new Map((v ? v.split(",") : []).map((p) => [p.slice(0, 36), Number(p.slice(37))])));
 
-const querySchema = z.object({
+export const querySchema = z.object({
   borrowerId: z.string().uuid().optional(),
-  asOf: z.string().date().optional(),
+  // Every day up to this date is walked, so a far-off year would stall the server.
+  asOf: z.string().date().refine((d) => d <= "2100-12-31", "Choose a date up to 2100.").optional(),
   frequency: z.enum(["MONTHLY", "QUARTERLY"]).default("QUARTERLY"),
   method: z.enum(["LOAN_BASIS", "CALENDAR_MONTH"]).default("LOAN_BASIS"),
   principal: principalParts,

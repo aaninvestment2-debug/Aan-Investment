@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LedgerEntryRow } from "../ledger/ledger.repository";
 import { computeStatement, periodOf, type RateRevision, type StatementInput } from "./statement";
 
@@ -86,5 +86,15 @@ describe("independent interest calculation", () => {
 
   it("ends the list with one upcoming period", () => {
     expect(run().periods.slice(-2).map((p) => p.status)).toEqual(["CURRENT", "NEXT"]);
+  });
+});
+
+describe("request limits", () => {
+  it("refuses an as-of date far enough off to stall the server", async () => {
+    vi.mock("../../db", () => ({}));
+    vi.mock("../auth/auth.middleware", () => ({ authenticate: () => {} }));
+    const { querySchema } = await import("./statement.routes");
+    expect(querySchema.safeParse({ asOf: "9999-12-31" }).success).toBe(false);
+    expect(querySchema.safeParse({ asOf: "2027-03-31" }).success).toBe(true);
   });
 });
