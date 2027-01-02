@@ -106,6 +106,15 @@ describe("request limits", () => {
   });
 });
 
+describe("choosing a formula", () => {
+  it("applies it whatever the loan's own basis", () => {
+    expect(month(run({ method: "ACTUAL_360" }), "Jan 2026").calculated).toBe(68_200);
+    const yearly: RateRevision = { ...rate, interestBasis: "ACTUAL_365" };
+    expect(month(run({ rates: [yearly], method: "MONTHLY_30" }), "Feb 2026").calculated).toBe(61_600);
+    expect(month(run({ rates: [yearly], method: "MONTHLY_30" }), "Feb 2026").segments[0]!.formula).toContain("÷ 30");
+  });
+});
+
 describe("replaced settings", () => {
   const at = (n: number) => new Date(Date.UTC(2026, 0, n));
   const fixed = (n: number): RateRevision => ({ ...rate, interestBasis: "FIXED_MONTHLY", createdAt: at(n) });
