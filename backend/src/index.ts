@@ -27,6 +27,7 @@ import { kpiLedgerRouter } from "./modules/kpi-ledger/kpi-ledger.routes";
 import { notificationRouter, initNotificationScheduler } from "./modules/notifications";
 import { changeRequestRouter } from "./modules/change-request";
 import { auditRouter } from "./modules/audit";
+import { interestStatementRouter } from "./modules/interest-statement/statement.routes";
 
 
 /**
@@ -105,6 +106,7 @@ function createApp(): Application {
     app.use("/kpi-ledger", kpiLedgerRouter); //  a loan's imported history: preview / post / list / remove imports, read imported rows
     app.use("/change-requests", changeRequestRouter); //  GET /, GET /mine, GET /pending-loan-ids, POST /:id/approve|reject, POST /bulk-approve|reject, POST /approve-all|reject-all
     app.use("/audit-logs", auditRouter); //  GET / (admin-only)
+    app.use("/interest-statement", interestStatementRouter); //  GET /:loanId — independent interest calculation, read-only
 
     app.use("/documents", documentRouter);
     app.use("/ocr", ocrRouter); //  POST /extract
